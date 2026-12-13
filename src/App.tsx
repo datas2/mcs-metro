@@ -599,7 +599,7 @@ export default function App() {
       const stationCost = kindSpec.costMillions;
       if (budgetMillions < stationCost) {
         showToast(
-          `Orçamento insuficiente para construir ${kindSpec.label} (R$ ${stationCost},0 mi).`
+          `Orçamento insuficiente para construir ${kindSpec.label} (${formatCurrencyMillions(stationCost)}).`
         );
         return;
       }
@@ -650,10 +650,10 @@ export default function App() {
       };
 
       setStations((prev) => [...prev, newStation]);
-      setBudgetMillions((prev) => Number((prev - stationCost).toFixed(1)));
+      setBudgetMillions((prev) => Number((prev - stationCost).toFixed(2)));
       setSelectedStationId(newStation.id);
       showToast(
-        `${newStation.name} criado (-R$ ${stationCost} mi • ${formatCompactNumber(impact.carsRemovedPerDay)} carros/dia fora das ruas)`
+        `${newStation.name} criado (-${formatCurrencyMillions(stationCost)} • ${formatCompactNumber(impact.carsRemovedPerDay)} carros/dia fora das ruas)`
       );
 
       // Silently enrich station with real-world OSM POIs in the background
@@ -1708,7 +1708,7 @@ export default function App() {
                 title="Exclusivo para Ônibus e Trólebus"
               >
                 <strong>Ponto Ônibus</strong>
-                <span className="mode-cap">R$ 2 mi</span>
+                <span className="mode-cap">R$ 50 mil</span>
               </button>
               <button
                 className={`mode-btn ${newStationKind === 'pier' ? 'active' : ''}`}
@@ -1719,7 +1719,7 @@ export default function App() {
                 title="Exclusivo para Balsas / Barcas / Ferrys (rios, lagos, oceanos)"
               >
                 <strong>Atracadouro</strong>
-                <span className="mode-cap">R$ 12 mi</span>
+                <span className="mode-cap">R$ 4 mi</span>
               </button>
               <button
                 className={`mode-btn ${newStationKind === 'standard' ? 'active' : ''}`}
@@ -1798,8 +1798,8 @@ export default function App() {
             <div className="hint-box">
               Passe o mouse no mapa de <strong>{currentCity.name}</strong> para ver o raio de{' '}
               {formatRadiusLabel(catchmentRadiusMeters)} e clique para criar{' '}
-              <strong>{STATION_KIND_SPECS[newStationKind].label}</strong> (R${' '}
-              {STATION_KIND_SPECS[newStationKind].costMillions} mi).
+              <strong>{STATION_KIND_SPECS[newStationKind].label}</strong> (
+              {formatCurrencyMillions(STATION_KIND_SPECS[newStationKind].costMillions)}).
             </div>
 
             {hoverImpact ? (

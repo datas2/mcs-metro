@@ -31,15 +31,15 @@ export const STATION_KIND_SPECS = {
     bus_stop: {
         id: 'bus_stop',
         label: 'Ponto de Ônibus',
-        costMillions: 2,
-        refundMillions: 1.5,
+        costMillions: 0.05,
+        refundMillions: 0.03,
         allowedModes: ['bus', 'trolleybus'],
     },
     pier: {
         id: 'pier',
         label: 'Atracadouro',
-        costMillions: 12,
-        refundMillions: 8,
+        costMillions: 4,
+        refundMillions: 2.5,
         allowedModes: ['ferry'],
     },
     standard: {

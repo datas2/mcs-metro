@@ -89,5 +89,8 @@ export function formatCurrencyMillions(millions: number): string {
   if (Math.abs(millions) >= 1000) {
     return `R$ ${(millions / 1000).toFixed(2).replace('.', ',')} bi`;
   }
+  if (Math.abs(millions) > 0 && Math.abs(millions) < 1) {
+    return `R$ ${Math.round(millions * 1000).toLocaleString('pt-BR')} mil`;
+  }
   return `R$ ${millions.toFixed(1).replace('.', ',')} mi`;
 }
