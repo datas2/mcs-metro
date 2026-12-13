@@ -13,6 +13,7 @@ import {
   type TransitLine,
 } from '../../shared/types';
 import { calculateSegmentCostMillions, haversineDistanceKm } from '../utils/geo';
+import type { CityEvent } from '../utils/eventsAndGoals';
 import { getSegmentPoiCostFactor } from '../utils/poiEngine';
 import {
   computeSimulationSnapshot,
@@ -43,6 +44,8 @@ interface MetroMapProps {
   simSpeed: number;
   tariffConfig?: TariffConfig;
   jumpToYearMinutes?: { value: number; key: number } | null;
+  activeEvent?: CityEvent | null;
+  highlightedRouteStationIds?: string[];
   onMapClickAddStation: (lat: number, lng: number) => void;
   onMapHoverLatLng?: (coords: { lat: number; lng: number } | null) => void;
   onStationClick: (stationId: string) => void;
@@ -71,6 +74,8 @@ export function MetroMap({
   simSpeed,
   tariffConfig = DEFAULT_TARIFF_CONFIG,
   jumpToYearMinutes = null,
+  activeEvent = null,
+  highlightedRouteStationIds = [],
   onMapClickAddStation,
   onMapHoverLatLng,
   onStationClick,
@@ -112,6 +117,7 @@ export function MetroMap({
     selectedStationId,
     simSpeed,
     tariffConfig,
+    activeEvent,
     onMapClickAddStation,
     onMapHoverLatLng,
     onStationClick,
@@ -131,6 +137,7 @@ export function MetroMap({
     selectedStationId,
     simSpeed,
     tariffConfig,
+    activeEvent,
     onMapClickAddStation,
     onMapHoverLatLng,
     onStationClick,
@@ -620,6 +627,24 @@ export function MetroMap({
       marker.addTo(stationsLayer);
       stationMarkersRef.current.set(station.id, marker);
     }
+
+    // Highlight simulated A -> B route if provided
+    if (highlightedRouteStationIds.length >= 2) {
+      const routeLatLngs: L.LatLngExpression[] = [];
+      for (const sid of highlightedRouteStationIds) {
+        const st = stationsById.get(sid);
+        if (st) routeLatLngs.push([st.lat, st.lng]);
+      }
+      if (routeLatLngs.length >= 2) {
+        L.polyline(routeLatLngs, {
+          color: '#34d399',
+          weight: 9,
+          opacity: 0.55,
+          lineCap: 'round',
+          lineJoin: 'round',
+        }).addTo(previewLayer);
+      }
+    }
   }, [
     stations,
     lines,
@@ -627,6 +652,7 @@ export function MetroMap({
     selectedStationId,
     tool,
     activeElevation,
+    highlightedRouteStationIds,
   ]);
 
   // Smooth bi-directional train animation loop + real-time station queues & line stats
@@ -646,6 +672,7 @@ export function MetroMap({
         stations: curStations,
         simSpeed: curSpeed,
         tariffConfig: curTariff,
+        activeEvent: curEvent,
         onLiveStatsUpdate: emitStats,
       } = propsRef.current;
 
@@ -662,7 +689,8 @@ export function MetroMap({
         simTimeSec,
         curCity,
         curTariff,
-        yearMinutesRef.current
+        yearMinutesRef.current,
+        curEvent
       );
 
       // Update waiting passenger badges on station pins

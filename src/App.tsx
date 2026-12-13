@@ -1,17 +1,21 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   ArrowRight,
   BarChart3,
   Building2,
+  Camera,
   Car,
+  CheckCircle2,
   Clock,
   Compass,
+  Download,
   FolderOpen,
   Layers,
   Leaf,
   MapPin,
   MousePointer,
+  Navigation,
   Pause,
   Play,
   Plus,
@@ -21,10 +25,13 @@ import {
   Settings,
   TrainFront,
   Trash2,
+  Trophy,
   Undo2,
+  Upload,
   Users,
   Wallet,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   BUS_VEHICLE_SPECS,
@@ -62,6 +69,19 @@ import {
   type CatchmentRadiusMeters,
 } from './utils/impact';
 import { getSegmentPoiCostFactor } from './utils/poiEngine';
+import {
+  CITY_EVENT_CATALOG,
+  evaluateCityGoals,
+  type CityEvent,
+  type CityEventType,
+} from './utils/eventsAndGoals';
+import {
+  buildGameExportJson,
+  buildGeoJsonExport,
+  downloadTextFile,
+  parseImportedGameJson,
+} from './utils/exportImport';
+import { findBestTransitRoute } from './utils/pathfinder';
 import type { SimulationSnapshot } from './utils/simulation';
 import {
   INITIAL_YEAR_MINUTES,
@@ -176,6 +196,14 @@ export default function App() {
   const [showFinanceModal, setShowFinanceModal] = useState<boolean>(false);
   const [showTimeModal, setShowTimeModal] = useState<boolean>(false);
   const [showMetricsModal, setShowMetricsModal] = useState<boolean>(false);
+  const [showRouteModal, setShowRouteModal] = useState<boolean>(false);
+  const [showEventsModal, setShowEventsModal] = useState<boolean>(false);
+  const [showGoalsModal, setShowGoalsModal] = useState<boolean>(false);
+  const [photoMode, setPhotoMode] = useState<boolean>(false);
+  const [activeEvent, setActiveEvent] = useState<CityEvent | null>(null);
+  const [routeOriginId, setRouteOriginId] = useState<string>('');
+  const [routeDestId, setRouteDestId] = useState<string>('');
+  const importInputRef = useRef<HTMLInputElement | null>(null);
   const [metricsTab, setMetricsTab] = useState<'overview' | 'modes' | 'environment'>(
     'overview'
   );
@@ -1154,19 +1182,68 @@ export default function App() {
     }
   }, [connectionHistory, lines, activeLine, showToast]);
 
-  // Ctrl+Z / Cmd+Z shortcut to undo last station connection
+  const simulatedRoute = useMemo(() => {
+    if (!showRouteModal || !routeOriginId || !routeDestId) return null;
+    return findBestTransitRoute(
+      routeOriginId,
+      routeDestId,
+      stations,
+      lines,
+      tariffConfig
+    );
+  }, [showRouteModal, routeOriginId, routeDestId, stations, lines, tariffConfig]);
+
+  const cityGoals = useMemo(
+    () =>
+      evaluateCityGoals({
+        city: currentCity,
+        stations,
+        lines,
+        carsRemovedPerDay: networkImpact.carsRemoved,
+        coveragePct: populationCoveragePct,
+      }),
+    [currentCity, stations, lines, networkImpact.carsRemoved, populationCoveragePct]
+  );
+
+  const completedGoalsCount = useMemo(
+    () => cityGoals.filter((g) => g.completed).length,
+    [cityGoals]
+  );
+
+  // Automatic periodic city events (every ~70s when running & lines exist)
+  useEffect(() => {
+    if (simSpeed === 0 || lines.every((l) => l.segments.length === 0)) return;
+    const timer = setInterval(() => {
+      setActiveEvent((prev) => {
+        if (prev) return null; // Clear current event after a cycle
+        const keys = Object.keys(CITY_EVENT_CATALOG) as CityEventType[];
+        const picked = CITY_EVENT_CATALOG[keys[Math.floor(Math.random() * keys.length)]];
+        showToast(`Evento na cidade: ${picked.title}!`);
+        return picked;
+      });
+    }, Math.max(20000, Math.round(70000 / simSpeed)));
+    return () => clearInterval(timer);
+  }, [simSpeed, lines, showToast]);
+
+  // Keyboard shortcuts: Ctrl+Z (undo connection), H (photo mode), Escape (exit photo mode)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
-        const tag = (e.target as HTMLElement | null)?.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (inInput) return;
         e.preventDefault();
         handleGlobalUndoConnection();
+      } else if (!inInput && e.key.toLowerCase() === 'h') {
+        setPhotoMode((p) => !p);
+      } else if (e.key === 'Escape' && photoMode) {
+        setPhotoMode(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleGlobalUndoConnection]);
+  }, [handleGlobalUndoConnection, photoMode]);
 
   const handleDeleteLine = (lineId: string) => {
     const line = lines.find((l) => l.id === lineId);
@@ -1270,6 +1347,62 @@ export default function App() {
     }
   };
 
+  const handleExportGameJson = () => {
+    const content = buildGameExportJson({
+      saveId,
+      city: currentCity,
+      center: mapCenter,
+      zoom: mapZoom,
+      budgetMillions,
+      stations,
+      lines,
+      tariffConfig,
+    });
+    const slug = currentCity.id.replace(/[^a-z0-9-_]/gi, '-');
+    downloadTextFile(`${slug}.mcsmetro.json`, content, 'application/json');
+    showToast('Jogo exportado em .mcsmetro.json!');
+  };
+
+  const handleExportGeoJson = () => {
+    const content = buildGeoJsonExport(currentCity.name, stations, lines);
+    const slug = currentCity.id.replace(/[^a-z0-9-_]/gi, '-');
+    downloadTextFile(`${slug}.geojson`, content, 'application/geo+json');
+    showToast('Mapa exportado em GeoJSON!');
+  };
+
+  const handleImportGameFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const imported = parseImportedGameJson(text);
+      const preset =
+        imported.cityPreset ??
+        cities.find((c) => c.id === imported.cityId) ??
+        DEFAULT_CITY;
+      setCurrentCity(preset);
+      setSaveId(imported.id);
+      setMapCenter(imported.center);
+      setMapZoom(imported.zoom);
+      setCityKey(`${imported.id}-${Date.now()}`);
+      setBudgetMillions(imported.budgetMillions);
+      setStations(imported.stations);
+      setLines(imported.lines);
+      setTariffConfig(imported.tariffConfig ?? { ...DEFAULT_TARIFF_CONFIG });
+      setActiveLineId(imported.lines[0]?.id ?? null);
+      setConnectFromStationId(null);
+      setSelectedStationId(null);
+      setShowSavesModal(false);
+      showToast(`Arquivo "${file.name}" importado com sucesso!`);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Erro ao importar arquivo JSON.'
+      );
+    } finally {
+      e.target.value = '';
+    }
+  };
+
   const handleLoadSave = (save: GameNetworkSave) => {
     const preset = cities.find((c) => c.id === save.cityId) ?? DEFAULT_CITY;
     setCurrentCity(preset);
@@ -1340,6 +1473,10 @@ export default function App() {
         simSpeed={simSpeed}
         tariffConfig={tariffConfig}
         jumpToYearMinutes={jumpToYearMinutes}
+        activeEvent={activeEvent}
+        highlightedRouteStationIds={
+          simulatedRoute?.reachable ? simulatedRoute.stationPathIds : []
+        }
         onMapClickAddStation={handleAddStation}
         onMapHoverLatLng={setHoverCoords}
         onStationClick={handleStationClick}
@@ -1351,7 +1488,19 @@ export default function App() {
         onLiveStatsUpdate={setLiveStats}
       />
 
+      {photoMode && (
+        <button
+          className="photo-mode-exit-pill"
+          onClick={() => setPhotoMode(false)}
+          title="Voltar para os painéis (H ou Esc)"
+        >
+          <Camera size={14} />
+          Sair do Modo Foto (H / Esc)
+        </button>
+      )}
+
       {/* Top HUD Bar */}
+      {!photoMode && (
       <header className="top-hud">
         <div className="hud-brand">
           <div className="brand-icon">
@@ -1394,6 +1543,34 @@ export default function App() {
           >
             <Wallet size={14} />
             Financeiro
+          </button>
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={() => {
+              if (!routeOriginId && stations.length >= 1) setRouteOriginId(stations[0].id);
+              if (!routeDestId && stations.length >= 2) setRouteDestId(stations[1].id);
+              setShowRouteModal(true);
+            }}
+            title="Simular trajeto A → B na rede"
+          >
+            <Navigation size={14} />
+            Trajeto
+          </button>
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={() => setShowGoalsModal(true)}
+            title="Metas e conquistas da cidade"
+          >
+            <Trophy size={14} />
+            Metas ({completedGoalsCount}/{cityGoals.length})
+          </button>
+          <button
+            className={`btn btn-sm ${activeEvent ? 'btn-event-active' : 'btn-ghost'}`}
+            onClick={() => setShowEventsModal(true)}
+            title="Eventos especiais na cidade"
+          >
+            <Zap size={14} />
+            {activeEvent ? activeEvent.title : 'Eventos'}
           </button>
         </div>
 
@@ -1477,8 +1654,16 @@ export default function App() {
             <Layers size={14} />
             Mapa
           </button>
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={() => setPhotoMode(true)}
+            title="Modo Foto: ocultar painéis (Atalho: H)"
+          >
+            <Camera size={14} />
+          </button>
         </div>
       </header>
+      )}
 
       {/* Tile warning banner if Tracestrack needs API key */}
       {tileWarning && (
@@ -1512,6 +1697,7 @@ export default function App() {
       )}
 
       {/* Left Floating Panel: Construction Tools */}
+      {!photoMode && (
       <aside className="left-panel">
         <div className="panel-section">
           <div className="panel-title">Ferramenta</div>
@@ -1860,8 +2046,10 @@ export default function App() {
           </div>
         )}
       </aside>
+      )}
 
       {/* Right Floating Panel: Lines & Bi-directional Train Fleet */}
+      {!photoMode && (
       <aside className="right-panel">
         <div className="panel-header-row">
           <span className="panel-title">
@@ -2303,6 +2491,7 @@ export default function App() {
           </div>
         )}
       </aside>
+      )}
 
       {/* Toast Notification */}
       {toast && <div className="toast-banner">{toast}</div>}
@@ -3528,18 +3717,272 @@ export default function App() {
         </div>
       )}
 
-      {/* Modal: Saved Maps */}
+      {/* Modal: Route Planner A -> B */}
+      {showRouteModal && (
+        <div className="modal-backdrop" onClick={() => setShowRouteModal(false)}>
+          <div className="modal-card modal-sm" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>
+                <Navigation size={16} className="inline-icon" /> Simular Trajeto A → B
+              </h2>
+              <button
+                className="btn-icon-only"
+                onClick={() => setShowRouteModal(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {stations.length < 2 ? (
+              <p className="muted">
+                Crie e conecte pelo menos 2 estações para simular um trajeto.
+              </p>
+            ) : (
+              <div className="modal-form">
+                <div className="form-row">
+                  <label className="form-label flex-1">
+                    Origem (A)
+                    <select
+                      className="text-input"
+                      value={routeOriginId}
+                      onChange={(e) => setRouteOriginId(e.target.value)}
+                    >
+                      <option value="">Selecione...</option>
+                      {stations.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="form-label flex-1">
+                    Destino (B)
+                    <select
+                      className="text-input"
+                      value={routeDestId}
+                      onChange={(e) => setRouteDestId(e.target.value)}
+                    >
+                      <option value="">Selecione...</option>
+                      {stations.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                {simulatedRoute && (
+                  <div className="route-result-box">
+                    {!simulatedRoute.reachable ? (
+                      <p className="muted">
+                        Não há conexão na rede entre esses dois pontos (lembre-se que
+                        linhas de ônibus comuns são sentido único).
+                      </p>
+                    ) : (
+                      <>
+                        <div className="route-kpis">
+                          <div>
+                            <span className="stat-label">Tempo na Rede</span>
+                            <strong className="accent">
+                              {simulatedRoute.totalMinutes} min
+                            </strong>
+                            <span className="muted">
+                              vs {simulatedRoute.carMinutes} min de carro
+                            </span>
+                          </div>
+                          <div>
+                            <span className="stat-label">Tarifa Integrada</span>
+                            <strong>
+                              R$ {simulatedRoute.totalFareBrl.toFixed(2).replace('.', ',')}
+                            </strong>
+                            <span className="muted">
+                              {simulatedRoute.transfersCount} baldeação(ões)
+                            </span>
+                          </div>
+                          <div>
+                            <span className="stat-label">Distância</span>
+                            <strong>{simulatedRoute.totalDistanceKm} km</strong>
+                          </div>
+                        </div>
+                        <div className="route-legs-list">
+                          {simulatedRoute.legs.map((leg, idx) => (
+                            <div key={idx} className="route-leg-item">
+                              <span
+                                className="line-badge"
+                                style={{ backgroundColor: leg.lineColor }}
+                              >
+                                {leg.lineCode}
+                              </span>
+                              <div className="route-leg-text">
+                                <strong>
+                                  {leg.fromStation.name} → {leg.toStation.name}
+                                </strong>
+                                <span className="muted">
+                                  {LINE_MODE_SPECS[leg.mode].shortLabel} •{' '}
+                                  {leg.stopsCount} parada(s) • ~
+                                  {Math.round(leg.travelMinutes)} min
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Modal: City Special Events */}
+      {showEventsModal && (
+        <div className="modal-backdrop" onClick={() => setShowEventsModal(false)}>
+          <div className="modal-card modal-sm" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>
+                <Zap size={16} className="inline-icon" /> Eventos Especiais na Cidade
+              </h2>
+              <button
+                className="btn-icon-only"
+                onClick={() => setShowEventsModal(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <p className="muted">
+              Eventos ocorrem automaticamente de tempos em tempos, mas você também pode
+              ativar um agora para testar sua rede:
+            </p>
+            <div className="events-list">
+              {(Object.keys(CITY_EVENT_CATALOG) as CityEventType[]).map((evKey) => {
+                const ev = CITY_EVENT_CATALOG[evKey];
+                const isActive = activeEvent?.id === ev.id;
+                return (
+                  <button
+                    key={ev.id}
+                    className={`pole-card ${isActive ? 'event-selected' : ''}`}
+                    onClick={() => {
+                      setActiveEvent(isActive ? null : ev);
+                      showToast(
+                        isActive
+                          ? `Evento "${ev.title}" encerrado.`
+                          : `Evento "${ev.title}" ativado!`
+                      );
+                    }}
+                  >
+                    <div className="pole-card-head">
+                      <strong>{ev.title}</strong>
+                      <span className="pole-cat">
+                        {isActive ? 'ATIVO' : 'ATIVAR'}
+                      </span>
+                    </div>
+                    <p className="pole-desc">{ev.description}</p>
+                  </button>
+                );
+              })}
+            </div>
+            {activeEvent && (
+              <div className="modal-footer">
+                <button
+                  className="btn btn-danger btn-sm"
+                  onClick={() => setActiveEvent(null)}
+                >
+                  Encerrar Evento Atual
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Modal: City Goals & Achievements */}
+      {showGoalsModal && (
+        <div className="modal-backdrop" onClick={() => setShowGoalsModal(false)}>
+          <div className="modal-card modal-sm" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>
+                <Trophy size={16} className="inline-icon" /> Metas de {currentCity.name} (
+                {completedGoalsCount}/{cityGoals.length})
+              </h2>
+              <button
+                className="btn-icon-only"
+                onClick={() => setShowGoalsModal(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="goals-list">
+              {cityGoals.map((g) => (
+                <div
+                  key={g.id}
+                  className={`goal-card ${g.completed ? 'completed' : ''}`}
+                >
+                  <div className="goal-head">
+                    <strong>
+                      {g.completed ? (
+                        <CheckCircle2 size={14} className="inline-icon goal-done-icon" />
+                      ) : null}{' '}
+                      {g.title}
+                    </strong>
+                    <span className="goal-status">{g.currentText}</span>
+                  </div>
+                  <p className="muted">{g.description}</p>
+                  <div className="occ-bar">
+                    <div
+                      className={`occ-bar-fill ${g.completed ? 'normal' : 'high'}`}
+                      style={{ width: `${g.progressPct}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Saved Maps & Export/Import */}
       {showSavesModal && (
         <div className="modal-backdrop" onClick={() => setShowSavesModal(false)}>
           <div className="modal-card modal-sm" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h2>Mapas Salvos</h2>
+              <h2>Mapas Salvos &amp; Exportação</h2>
               <button
                 className="btn-icon-only"
                 onClick={() => setShowSavesModal(false)}
               >
                 <X size={18} />
               </button>
+            </div>
+
+            <div className="export-import-row">
+              <button
+                className="btn btn-xs btn-primary"
+                onClick={handleExportGameJson}
+              >
+                <Download size={12} /> Exportar Jogo (.json)
+              </button>
+              <button
+                className="btn btn-xs btn-ghost"
+                onClick={handleExportGeoJson}
+              >
+                <Download size={12} /> GeoJSON
+              </button>
+              <button
+                className="btn btn-xs btn-ghost"
+                onClick={() => importInputRef.current?.click()}
+              >
+                <Upload size={12} /> Importar (.json)
+              </button>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept=".json,.mcsmetro.json"
+                style={{ display: 'none' }}
+                onChange={handleImportGameFile}
+              />
             </div>
             {savedMaps.length === 0 ? (
               <p className="muted">

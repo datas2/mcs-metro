@@ -12,6 +12,7 @@ import {
   type TransitLine,
 } from '../../shared/types';
 import { bearingDegrees, interpolateLatLng } from './geo';
+import type { CityEvent } from './eventsAndGoals';
 import { estimateStationImpact } from './impact';
 import {
   computePoiDemandForStation,
@@ -111,7 +112,8 @@ export function computeSimulationSnapshot(
   simTimeSeconds: number,
   city: CityPreset,
   tariffConfig: TariffConfig = DEFAULT_TARIFF_CONFIG,
-  yearMinutes: number = INITIAL_YEAR_MINUTES
+  yearMinutes: number = INITIAL_YEAR_MINUTES,
+  activeEvent: CityEvent | null = null
 ): SimulationSnapshot {
   const clock = parseYearMinutes(yearMinutes);
   const stationsById = new Map<string, Station>();
@@ -233,7 +235,7 @@ export function computeSimulationSnapshot(
       const to = stationsById.get(seg.toStationId);
       if (!from || !to) continue;
 
-      const speedKmh =
+      let speedKmh =
         line.mode === 'intercity'
           ? INTERCITY_TIER_SPECS[line.intercityTier ?? 'high'].speedKmh
           : line.mode === 'monorail'
@@ -243,6 +245,13 @@ export function computeSimulationSnapshot(
               : line.mode === 'trolleybus'
                 ? 38
                 : ELEVATION_SPECS[seg.elevation].maxSpeedKmh;
+      if (
+        activeEvent &&
+        seg.elevation === 'street' &&
+        (line.mode === 'bus' || line.mode === 'trolleybus')
+      ) {
+        speedKmh = Math.max(12, Math.round(speedKmh * activeEvent.surfaceSpeedFactor));
+      }
       const effectiveKmPerSec = (speedKmh / 3600) * 14;
       const travelTimeSec = Math.max(2.2, seg.distanceKm / effectiveKmPerSec);
       const dwellTimeSec = line.mode === 'metro' ? 1.4 : line.mode === 'bus' ? 0.9 : 1.1;
@@ -401,13 +410,20 @@ export function computeSimulationSnapshot(
         ? 1.12
         : 1.0;
 
+    const eventDemandFactor = activeEvent
+      ? line.mode === 'metro' || line.mode === 'vlt' || line.mode === 'monorail'
+        ? activeEvent.railBoostMultiplier
+        : activeEvent.demandMultiplier
+      : 1.0;
+
     const dailyRiders = Math.round(
       totalStationDemand *
         networkBonus *
         modeDemandFactor *
         fareElasticity *
         (multimodalBonusPct > 0 ? integrationDemandFactor : 1) *
-        intercityIntFactor
+        intercityIntFactor *
+        eventDemandFactor
     );
     totalDailyRiders += dailyRiders;
 

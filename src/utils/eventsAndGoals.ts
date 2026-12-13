@@ -1,0 +1,150 @@
+import type { CityPreset, LineMode, Station, TransitLine } from '../../shared/types';
+import { hasPortOrAirportConnection } from './poiEngine';
+
+export type CityEventType = 'heavy_rain' | 'festival' | 'stadium_game' | 'holiday';
+
+export interface CityEvent {
+  id: CityEventType;
+  title: string;
+  description: string;
+  demandMultiplier: number;
+  railBoostMultiplier: number;
+  surfaceSpeedFactor: number;
+  durationSec: number;
+}
+
+export const CITY_EVENT_CATALOG: Record<CityEventType, CityEvent> = {
+  heavy_rain: {
+    id: 'heavy_rain',
+    title: 'Chuva Forte',
+    description:
+      'Trânsito lento nas ruas (-22% velocidade de ônibus) e +35% de demanda em metrô, VLT e monotrilho.',
+    demandMultiplier: 1.18,
+    railBoostMultiplier: 1.35,
+    surfaceSpeedFactor: 0.78,
+    durationSec: 45,
+  },
+  festival: {
+    id: 'festival',
+    title: 'Mega Show / Festival',
+    description:
+      'Grande concentração de público (+55% demanda nos eixos centrais e estações).',
+    demandMultiplier: 1.55,
+    railBoostMultiplier: 1.45,
+    surfaceSpeedFactor: 0.92,
+    durationSec: 45,
+  },
+  stadium_game: {
+    id: 'stadium_game',
+    title: 'Jogo no Estádio',
+    description:
+      'Pico concentrado de torcedores (+45% de demanda na rede e terminais).',
+    demandMultiplier: 1.45,
+    railBoostMultiplier: 1.35,
+    surfaceSpeedFactor: 0.9,
+    durationSec: 40,
+  },
+  holiday: {
+    id: 'holiday',
+    title: 'Feriado na Cidade',
+    description:
+      'Redução de 25% no fluxo pendular e maior movimento em parques, lazer e balsas.',
+    demandMultiplier: 0.78,
+    railBoostMultiplier: 0.85,
+    surfaceSpeedFactor: 1.08,
+    durationSec: 45,
+  },
+};
+
+export interface CityGoal {
+  id: string;
+  title: string;
+  description: string;
+  progressPct: number;
+  currentText: string;
+  completed: boolean;
+}
+
+export function evaluateCityGoals(params: {
+  city: CityPreset;
+  stations: Station[];
+  lines: TransitLine[];
+  carsRemovedPerDay: number;
+  coveragePct: number;
+}): CityGoal[] {
+  const { city, stations, lines, carsRemovedPerDay, coveragePct } = params;
+
+  const activeLines = lines.filter((l) => l.segments.length > 0);
+  const activeModes = new Set<LineMode>(activeLines.map((l) => l.mode));
+
+  const stationLineCounts = new Map<string, number>();
+  for (const l of activeLines) {
+    for (const sid of new Set(l.stationIds)) {
+      stationLineCounts.set(sid, (stationLineCounts.get(sid) ?? 0) + 1);
+    }
+  }
+
+  const hasIntegratedTerminal = stations.some(
+    (s) => s.kind === 'terminal' && (stationLineCounts.get(s.id) ?? 0) >= 2
+  );
+
+  const hasAirportOrPort = stations.some(
+    (s) =>
+      (stationLineCounts.get(s.id) ?? 0) >= 1 &&
+      hasPortOrAirportConnection(s, city) !== null
+  );
+
+  const carsTarget = 25_000;
+  const covTarget = 25;
+
+  return [
+    {
+      id: 'first-line',
+      title: 'Primeira Linha em Operação',
+      description: 'Conecte pelo menos 2 pontos em qualquer modal.',
+      progressPct: activeLines.length >= 1 ? 100 : 0,
+      currentText: `${activeLines.length}/1 linha`,
+      completed: activeLines.length >= 1,
+    },
+    {
+      id: 'multimodal-3',
+      title: 'Cidade Multimodal',
+      description: 'Opere 3 ou mais modais diferentes simultaneamente.',
+      progressPct: Math.min(100, Math.round((activeModes.size / 3) * 100)),
+      currentText: `${activeModes.size}/3 modais`,
+      completed: activeModes.size >= 3,
+    },
+    {
+      id: 'terminal-hub',
+      title: 'Terminal Integrador',
+      description: 'Integre 2 ou mais linhas em um Terminal Centralizador.',
+      progressPct: hasIntegratedTerminal ? 100 : 0,
+      currentText: hasIntegratedTerminal ? 'Integrado' : 'Pendente',
+      completed: hasIntegratedTerminal,
+    },
+    {
+      id: 'port-airport',
+      title: 'Conexão Porto ou Aeroporto',
+      description: 'Leve uma linha até um Porto ou Aeroporto da cidade.',
+      progressPct: hasAirportOrPort ? 100 : 0,
+      currentText: hasAirportOrPort ? 'Conectado' : 'Pendente',
+      completed: hasAirportOrPort,
+    },
+    {
+      id: 'cars-25k',
+      title: 'Ruas Mais Livres',
+      description: 'Retire pelo menos 25.000 carros por dia das ruas.',
+      progressPct: Math.min(100, Math.round((carsRemovedPerDay / carsTarget) * 100)),
+      currentText: `${carsRemovedPerDay.toLocaleString('pt-BR')} / 25.000`,
+      completed: carsRemovedPerDay >= carsTarget,
+    },
+    {
+      id: 'coverage-25',
+      title: 'Cobertura Urbana (25%)',
+      description: 'Atenda pelo menos 25% da população da cidade.',
+      progressPct: Math.min(100, Math.round((coveragePct / covTarget) * 100)),
+      currentText: `${coveragePct}% / ${covTarget}%`,
+      completed: coveragePct >= covTarget,
+    },
+  ];
+}
