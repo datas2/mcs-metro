@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CITY_PRESETS } from './cities.js';
-import type { GameNetworkSave } from '../shared/types.js';
+import type { CityPole, CityPreset, GameNetworkSave } from '../shared/types.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -34,6 +34,201 @@ app.get('/api/health', (_req, res) => {
 
 app.get('/api/cities', (_req, res) => {
   res.json({ cities: CITY_PRESETS });
+});
+
+app.get('/api/cities/search', async (req, res) => {
+  const q = String(req.query.q ?? '').trim();
+  if (q.length < 2) {
+    res.json({ results: [] });
+    return;
+  }
+
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&q=${encodeURIComponent(q)}`;
+    const response = await fetch(url, {
+      headers: {
+        'User-Agent': 'mcs-metro/1.0 (urban transit simulator)',
+        'Accept-Language': 'pt-BR,pt,en',
+      },
+      signal: AbortSignal.timeout(5000),
+    });
+
+    if (!response.ok) {
+      res.status(502).json({ error: 'Falha ao consultar OpenStreetMap Nominatim.' });
+      return;
+    }
+
+    const raw = (await response.json()) as Array<{
+      place_id: number;
+      lat: string;
+      lon: string;
+      display_name: string;
+      name?: string;
+      address?: {
+        city?: string;
+        town?: string;
+        municipality?: string;
+        state?: string;
+        country?: string;
+      };
+    }>;
+
+    const results = raw.map((item) => {
+      const cityName =
+        item.address?.city ||
+        item.address?.town ||
+        item.address?.municipality ||
+        item.name ||
+        item.display_name.split(',')[0].trim();
+      const state = item.address?.state || item.address?.country || 'Custom';
+      return {
+        id: `osm-${item.place_id}`,
+        name: cityName,
+        state,
+        displayName: item.display_name,
+        lat: Number(item.lat),
+        lng: Number(item.lon),
+      };
+    });
+
+    res.json({ results });
+  } catch (err) {
+    console.error('Nominatim search error:', err);
+    res.status(502).json({ error: 'Erro ao buscar cidade no OpenStreetMap.' });
+  }
+});
+
+app.post('/api/cities/custom', async (req, res) => {
+  const body = req.body as {
+    name?: string;
+    state?: string;
+    lat?: number;
+    lng?: number;
+  };
+
+  if (!body?.name || typeof body.lat !== 'number' || typeof body.lng !== 'number') {
+    res.status(400).json({ error: 'Nome, latitude e longitude são obrigatórios.' });
+    return;
+  }
+
+  const { name, lat, lng } = body;
+  const state = body.state || 'OSM';
+  const poles: CityPole[] = [
+    {
+      id: `pole-center-${Date.now()}`,
+      name: `Centro — ${name}`,
+      category: 'centro',
+      lat,
+      lng,
+      populationWeight: 220,
+      dailyTripsGenerated: 75000,
+      description: 'Núcleo urbano central identificado via OpenStreetMap.',
+    },
+  ];
+
+  // Try fetching real POIs from Overpass API
+  try {
+    const query = `
+      [out:json][timeout:4];
+      (
+        node["amenity"~"university|hospital|bus_station"](around:10000,${lat},${lng});
+        node["aeroway"="aerodrome"](around:15000,${lat},${lng});
+        node["place"~"suburb|town"](around:9000,${lat},${lng});
+      );
+      out body 12;
+    `;
+    const ovResp = await fetch('https://overpass-api.de/api/interpreter', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `data=${encodeURIComponent(query)}`,
+      signal: AbortSignal.timeout(4500),
+    });
+
+    if (ovResp.ok) {
+      const ovData = (await ovResp.json()) as {
+        elements?: Array<{
+          id: number;
+          lat?: number;
+          lon?: number;
+          tags?: Record<string, string>;
+        }>;
+      };
+      const seenNames = new Set<string>([poles[0].name.toLowerCase()]);
+
+      for (const el of ovData.elements ?? []) {
+        if (!el.lat || !el.lon || !el.tags?.name) continue;
+        const n = el.tags.name.trim();
+        if (seenNames.has(n.toLowerCase())) continue;
+        seenNames.add(n.toLowerCase());
+
+        let category: CityPole['category'] = 'polo';
+        let weight = 140;
+        let trips = 38000;
+        let desc = 'Polo urbano mapeado via OpenStreetMap.';
+
+        if (el.tags.amenity === 'university') {
+          category = 'universidade';
+          weight = 150;
+          trips = 52000;
+          desc = 'Polo universitário com alta demanda diária.';
+        } else if (el.tags.amenity === 'hospital') {
+          category = 'hospital';
+          weight = 130;
+          trips = 34000;
+          desc = 'Complexo hospitalar e serviços de saúde.';
+        } else if (el.tags.amenity === 'bus_station') {
+          category = 'terminal';
+          weight = 175;
+          trips = 58000;
+          desc = 'Terminal rodoviário / integração de transporte.';
+        } else if (el.tags.aeroway === 'aerodrome') {
+          category = 'aeroporto';
+          weight = 90;
+          trips = 42000;
+          desc = 'Aeroporto / aeródromo regional.';
+        }
+
+        poles.push({
+          id: `ov-${el.id}`,
+          name: n,
+          category,
+          lat: el.lat,
+          lng: el.lon,
+          populationWeight: weight,
+          dailyTripsGenerated: trips,
+          description: desc,
+        });
+
+        if (poles.length >= 7) break;
+      }
+    }
+  } catch {
+    // Fallback gracefully if Overpass times out
+  }
+
+  const preset: CityPreset = {
+    id: `custom-${sanitizeId(name.toLowerCase())}-${Date.now().toString(36)}`,
+    name,
+    state,
+    center: [lat, lng],
+    zoom: 13,
+    population: 'Cidade Customizada (OSM)',
+    description: `Mapa personalizado de ${name} gerado a partir do OpenStreetMap.`,
+    initialBudgetMillions: 3000,
+    profile: {
+      carsFleet: 'Estimativa urbana dinâmica',
+      modalSplitCarPct: 48,
+      modalSplitTransitPct: 32,
+      topography: 'Mapeamento aberto OpenStreetMap',
+      mobilityChallenges: [
+        `Integrar o centro de ${name} aos bairros e polos regionais`,
+        'Combinar linhas alimentadoras de Ônibus/Teleférico com Metrô ou VLT em Terminais Centralizadores',
+      ],
+    },
+    poles,
+  };
+
+  res.json({ city: preset });
 });
 
 app.get('/api/saves', async (_req, res) => {

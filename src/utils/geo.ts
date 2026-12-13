@@ -1,4 +1,9 @@
-import { ELEVATION_SPECS, type LineMode, type TrackElevation } from '../../shared/types';
+import {
+  ELEVATION_SPECS,
+  LINE_MODE_SPECS,
+  type LineMode,
+  type TrackElevation,
+} from '../../shared/types';
 
 const EARTH_RADIUS_KM = 6371;
 
@@ -28,8 +33,15 @@ export function calculateSegmentCostMillions(
   mode: LineMode
 ): number {
   const basePerKm = ELEVATION_SPECS[elevation].costPerKmMillions;
-  const modeMultiplier = mode === 'vlt' ? 0.65 : 1.0;
-  const fixedStationTieIn = elevation === 'underground' ? 25 : 8;
+  const modeMultiplier = LINE_MODE_SPECS[mode].costMultiplier;
+  const fixedStationTieIn =
+    elevation === 'underground'
+      ? 25
+      : mode === 'bus'
+        ? 2
+        : mode === 'cable_car'
+          ? 5
+          : 8;
   return Number((distanceKm * basePerKm * modeMultiplier + fixedStationTieIn).toFixed(1));
 }
 

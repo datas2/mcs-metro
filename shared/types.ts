@@ -1,5 +1,6 @@
-export type TrackElevation = 'underground' | 'street' | 'elevated';
-export type LineMode = 'metro' | 'vlt';
+export type TrackElevation = 'underground' | 'street' | 'elevated' | 'aerial';
+export type LineMode = 'metro' | 'vlt' | 'bus' | 'cable_car';
+export type StationKind = 'standard' | 'terminal';
 
 export interface CityPole {
   id: string;
@@ -49,6 +50,7 @@ export interface Station {
   name: string;
   lat: number;
   lng: number;
+  kind?: StationKind;
   createdAt: number;
   impact?: StationImpact;
 }
@@ -95,6 +97,65 @@ export interface ElevationSpec {
   description: string;
 }
 
+export interface LineModeSpec {
+  id: LineMode;
+  label: string;
+  shortLabel: string;
+  defaultPrefix: string;
+  trainCapacity: number;
+  costMultiplier: number;
+  operatingCostPerVehicleMillions: number;
+  allowedElevations: TrackElevation[];
+  description: string;
+}
+
+export const LINE_MODE_SPECS: Record<LineMode, LineModeSpec> = {
+  metro: {
+    id: 'metro',
+    label: 'Metrô Pesado',
+    shortLabel: 'Metrô',
+    defaultPrefix: 'L',
+    trainCapacity: 1200,
+    costMultiplier: 1.0,
+    operatingCostPerVehicleMillions: 1.4,
+    allowedElevations: ['underground', 'elevated', 'street'],
+    description: 'Alta capacidade e velocidade para eixos estruturais.',
+  },
+  vlt: {
+    id: 'vlt',
+    label: 'VLT (Veículo Leve)',
+    shortLabel: 'VLT',
+    defaultPrefix: 'V',
+    trainCapacity: 420,
+    costMultiplier: 0.65,
+    operatingCostPerVehicleMillions: 0.65,
+    allowedElevations: ['street', 'elevated', 'underground'],
+    description: 'Trilhos urbanos ágeis integrados à cidade.',
+  },
+  bus: {
+    id: 'bus',
+    label: 'Ônibus / BRT',
+    shortLabel: 'Ônibus',
+    defaultPrefix: 'B',
+    trainCapacity: 160,
+    costMultiplier: 0.28,
+    operatingCostPerVehicleMillions: 0.25,
+    allowedElevations: ['street', 'elevated'],
+    description: 'Baixo custo e alta capilaridade para alimentar terminais.',
+  },
+  cable_car: {
+    id: 'cable_car',
+    label: 'Teleférico Urbano',
+    shortLabel: 'Teleférico',
+    defaultPrefix: 'T',
+    trainCapacity: 110,
+    costMultiplier: 0.45,
+    operatingCostPerVehicleMillions: 0.35,
+    allowedElevations: ['aerial'],
+    description: 'Cabo aéreo ideal para morros, rios e vãos sem trânsito.',
+  },
+};
+
 export const ELEVATION_SPECS: Record<TrackElevation, ElevationSpec> = {
   underground: {
     id: 'underground',
@@ -110,7 +171,7 @@ export const ELEVATION_SPECS: Record<TrackElevation, ElevationSpec> = {
     shortLabel: 'Superfície',
     costPerKmMillions: 45,
     maxSpeedKmh: 42,
-    description: 'Via em superfície integrada à malha urbana. Ideal para VLT e baixo custo.',
+    description: 'Via em superfície ou corredor exclusivo. Ideal para VLT e Ônibus/BRT.',
   },
   elevated: {
     id: 'elevated',
@@ -118,7 +179,15 @@ export const ELEVATION_SPECS: Record<TrackElevation, ElevationSpec> = {
     shortLabel: 'Elevado',
     costPerKmMillions: 95,
     maxSpeedKmh: 68,
-    description: 'Viaduto ferroviário elevado. Boa velocidade sem interferência de cruzamentos.',
+    description: 'Viaduto elevado. Boa velocidade sem interferência de cruzamentos.',
+  },
+  aerial: {
+    id: 'aerial',
+    label: 'Cabo Aéreo',
+    shortLabel: 'Aéreo',
+    costPerKmMillions: 52,
+    maxSpeedKmh: 34,
+    description: 'Cabos suspensos com torres. Supera morros, rios e áreas densas.',
   },
 };
 

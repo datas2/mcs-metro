@@ -1376,3 +1376,80 @@ body,
   border-color: var(--accent);
   color: #fff;
 }
+
+/* Terminal Centralizador, Aerial Track & City Search */
+.stat-val.amber {
+  color: #fbbf24;
+}
+
+.station-pin.is-terminal .station-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: #0f172a;
+  color: #f8fafc;
+  font-size: 10px;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  border: 3px solid var(--ring-color, #38bdf8);
+}
+
+.elev-preview.aerial {
+  border-top: 2px dotted #38bdf8;
+  height: 2px;
+}
+
+.city-search-row {
+  display: flex;
+  gap: 8px;
+}
+
+.city-search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+
+.city-search-item {
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(15, 23, 42, 0.6);
+  color: var(--text-main);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.city-search-item:hover {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.mode-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.mode-grid-4 .mode-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.mode-cap {
+  font-size: 10px;
+  color: var(--text-muted);
+}

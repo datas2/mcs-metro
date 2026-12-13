@@ -2,8 +2,10 @@ import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import {
   ELEVATION_SPECS,
+  LINE_MODE_SPECS,
   type CityPole,
   type CityPreset,
+  type LineMode,
   type Station,
   type TrackElevation,
   type TransitLine,
@@ -325,13 +327,18 @@ export function MetroMap({
     const stationsById = new Map<string, Station>();
     for (const s of stations) stationsById.set(s.id, s);
 
-    // Count how many lines serve each station (to highlight hubs)
+    // Count how many lines & modes serve each station (to highlight hubs & terminals)
     const stationLineColors = new Map<string, string[]>();
+    const stationModes = new Map<string, Set<LineMode>>();
     for (const line of lines) {
       for (const sid of new Set(line.stationIds)) {
         const list = stationLineColors.get(sid) ?? [];
         list.push(line.color);
         stationLineColors.set(sid, list);
+
+        const modes = stationModes.get(sid) ?? new Set<LineMode>();
+        modes.add(line.mode);
+        stationModes.set(sid, modes);
       }
     }
 
@@ -396,6 +403,27 @@ export function MetroMap({
             `<strong>${line.code} — ${line.name}</strong><br/>${from.name} ⇄ ${to.name}<br/>Subterrâneo • ${seg.distanceKm.toFixed(2)} km`,
             { sticky: true }
           );
+        } else if (seg.elevation === 'aerial') {
+          // Cable car / Teleférico: taut cable + periodic dashed highlight
+          L.polyline(latlngs, {
+            color: '#0f172a',
+            weight: 5,
+            opacity: 0.45,
+            lineCap: 'round',
+          }).addTo(tracksLayer);
+
+          const cableLine = L.polyline(latlngs, {
+            color: line.color,
+            weight: 3,
+            opacity: 0.95,
+            dashArray: '4, 6',
+            lineCap: 'round',
+          }).addTo(tracksLayer);
+
+          cableLine.bindTooltip(
+            `<strong>${line.code} — ${line.name}</strong><br/>${from.name} ⇄ ${to.name}<br/>Cabo Aéreo (Teleférico) • ${seg.distanceKm.toFixed(2)} km`,
+            { sticky: true }
+          );
         } else {
           // Street level (superfície)
           L.polyline(latlngs, {
@@ -427,7 +455,9 @@ export function MetroMap({
 
     for (const station of stations) {
       const colors = stationLineColors.get(station.id) ?? [];
+      const modes = Array.from(stationModes.get(station.id) ?? []);
       const isHub = colors.length > 1;
+      const isTerminal = station.kind === 'terminal';
       const isOrigin = station.id === connectFromStationId;
       const isSelected = station.id === selectedStationId;
 
@@ -437,11 +467,18 @@ export function MetroMap({
           ? '#38bdf8'
           : colors[0] ?? '#334155';
 
+      const modesTag =
+        modes.length > 0
+          ? modes
+              .map((m) => LINE_MODE_SPECS[m].defaultPrefix)
+              .join('+')
+          : '';
+
       const iconHtml = `
-        <div class="station-pin ${isHub ? 'is-hub' : ''} ${isOrigin ? 'is-origin' : ''} ${isSelected ? 'is-selected' : ''}" style="--ring-color: ${ringColor}">
-          <span class="station-dot"></span>
+        <div class="station-pin ${isHub ? 'is-hub' : ''} ${isTerminal ? 'is-terminal' : ''} ${isOrigin ? 'is-origin' : ''} ${isSelected ? 'is-selected' : ''}" style="--ring-color: ${ringColor}">
+          <span class="station-dot">${isTerminal ? 'T' : ''}</span>
           <span class="station-queue-badge" style="display:none">0</span>
-          <span class="station-label">${station.name}</span>
+          <span class="station-label">${isTerminal ? '⇄ ' : ''}${station.name}${modesTag ? ` · ${modesTag}` : ''}</span>
         </div>
       `;
 
@@ -617,11 +654,12 @@ export function MetroMap({
           }
 
           const elevLabel = ELEVATION_SPECS[train.elevation].label;
+          const modeLabel = LINE_MODE_SPECS[train.mode].shortLabel;
           const status = train.isDwelling
             ? `Embarque em ${train.nextStationName}`
             : `Próx: ${train.nextStationName}`;
           marker.setTooltipContent(
-            `<strong>${train.lineCode} (${train.mode.toUpperCase()}) ${dirArrow}</strong><br/>Sentido: ${train.terminusName}<br/>${status} • ${elevLabel}`
+            `<strong>${train.lineCode} (${modeLabel}) ${dirArrow}</strong><br/>Sentido: ${train.terminusName}<br/>${status} • ${elevLabel}`
           );
         }
       }

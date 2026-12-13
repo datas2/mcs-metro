@@ -14,6 +14,7 @@ import {
   Plus,
   Route,
   Save,
+  Search,
   Settings,
   TrainFront,
   Trash2,
@@ -24,11 +25,13 @@ import {
 import {
   ELEVATION_SPECS,
   LINE_COLORS,
+  LINE_MODE_SPECS,
   type CityPole,
   type CityPreset,
   type GameNetworkSave,
   type LineMode,
   type Station,
+  type StationKind,
   type TrackElevation,
   type TransitLine,
 } from '../shared/types';
@@ -122,6 +125,7 @@ export default function App() {
 
   // Tools & active state
   const [tool, setTool] = useState<MapTool>('station');
+  const [newStationKind, setNewStationKind] = useState<StationKind>('standard');
   const [catchmentRadiusMeters, setCatchmentRadiusMeters] =
     useState<CatchmentRadiusMeters>(1000);
   const [activeElevation, setActiveElevation] = useState<TrackElevation>('underground');
@@ -167,6 +171,21 @@ export default function App() {
   // Station rename input
   const [renameValue, setRenameValue] = useState('');
 
+  // Custom city search (Nominatim + Overpass)
+  const [citySearchQuery, setCitySearchQuery] = useState('');
+  const [citySearchResults, setCitySearchResults] = useState<
+    Array<{
+      id: string;
+      name: string;
+      state: string;
+      displayName: string;
+      lat: number;
+      lng: number;
+    }>
+  >([]);
+  const [isSearchingCity, setIsSearchingCity] = useState(false);
+  const [isBuildingCustomCity, setIsBuildingCustomCity] = useState(false);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
   }, []);
@@ -197,6 +216,31 @@ export default function App() {
     () => lines.find((l) => l.id === activeLineId) ?? null,
     [lines, activeLineId]
   );
+
+  // Ensure activeElevation is always valid for activeLine's mode
+  useEffect(() => {
+    if (!activeLine) return;
+    const allowed = LINE_MODE_SPECS[activeLine.mode].allowedElevations;
+    if (!allowed.includes(activeElevation)) {
+      setActiveElevation(allowed[0]);
+    }
+  }, [activeLine, activeElevation]);
+
+  // Living economy cycle: apply net ticket revenue - fleet operating cost every 12s
+  useEffect(() => {
+    if (simSpeed === 0 || !liveStats) return;
+    const hasActiveLines = lines.some((l) => l.segments.length > 0);
+    if (!hasActiveLines) return;
+
+    const intervalMs = Math.max(3000, Math.round(12000 / simSpeed));
+    const timer = setInterval(() => {
+      setBudgetMillions((prev) =>
+        Number(Math.max(0, prev + liveStats.economy.netPerCycleMillions).toFixed(1))
+      );
+    }, intervalMs);
+
+    return () => clearInterval(timer);
+  }, [simSpeed, liveStats, lines]);
 
   const selectedStation = useMemo(
     () => stations.find((s) => s.id === selectedStationId) ?? null,
@@ -298,9 +342,12 @@ export default function App() {
 
   const handleAddStation = useCallback(
     (lat: number, lng: number) => {
-      const stationCost = 18;
+      const isTerminal = newStationKind === 'terminal';
+      const stationCost = isTerminal ? 42 : 18;
       if (budgetMillions < stationCost) {
-        showToast('Orçamento insuficiente para construir nova estação (R$ 18,0 mi).');
+        showToast(
+          `Orçamento insuficiente para construir ${isTerminal ? 'Terminal Centralizador' : 'nova estação'} (R$ ${stationCost},0 mi).`
+        );
         return;
       }
 
@@ -316,9 +363,10 @@ export default function App() {
       const nextNum = stations.length + 1;
       const newStation: Station = {
         id: createId('st'),
-        name: `Estação ${nextNum}`,
+        name: isTerminal ? `Terminal ${nextNum}` : `Estação ${nextNum}`,
         lat,
         lng,
+        kind: newStationKind,
         createdAt: Date.now(),
         impact,
       };
@@ -330,8 +378,88 @@ export default function App() {
         `${newStation.name} criada (-R$ ${stationCost} mi • ${formatCompactNumber(impact.carsRemovedPerDay)} carros/dia fora das ruas)`
       );
     },
-    [budgetMillions, stations, currentCity, activeElevation, catchmentRadiusMeters, showToast]
+    [
+      budgetMillions,
+      stations,
+      newStationKind,
+      currentCity,
+      activeElevation,
+      catchmentRadiusMeters,
+      showToast,
+    ]
   );
+
+  const handlePromoteToTerminal = (stationId: string) => {
+    const upgradeCost = 25;
+    if (budgetMillions < upgradeCost) {
+      showToast(`Orçamento insuficiente para promover a Terminal (R$ ${upgradeCost} mi).`);
+      return;
+    }
+    setStations((prev) =>
+      prev.map((s) =>
+        s.id === stationId
+          ? {
+              ...s,
+              kind: 'terminal',
+              name: s.name.startsWith('Terminal') ? s.name : `Terminal ${s.name}`,
+            }
+          : s
+      )
+    );
+    setBudgetMillions((prev) => Number((prev - upgradeCost).toFixed(1)));
+    showToast('Estação promovida a Terminal Centralizador (-R$ 25 mi)!');
+  };
+
+  const handleSearchCity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (citySearchQuery.trim().length < 2) return;
+    setIsSearchingCity(true);
+    try {
+      const res = await fetch(
+        `/api/cities/search?q=${encodeURIComponent(citySearchQuery.trim())}`
+      );
+      const data = (await res.json()) as {
+        results?: typeof citySearchResults;
+        error?: string;
+      };
+      if (!res.ok) {
+        showToast(data.error ?? 'Erro ao buscar cidade.');
+        setCitySearchResults([]);
+      } else {
+        setCitySearchResults(data.results ?? []);
+      }
+    } catch {
+      showToast('Falha de rede ao buscar cidade.');
+    } finally {
+      setIsSearchingCity(false);
+    }
+  };
+
+  const handleSelectCustomCity = async (result: {
+    name: string;
+    state: string;
+    lat: number;
+    lng: number;
+  }) => {
+    setIsBuildingCustomCity(true);
+    try {
+      const res = await fetch('/api/cities/custom', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(result),
+      });
+      const data = (await res.json()) as { city?: CityPreset };
+      if (data.city) {
+        handleStartNewCity(data.city);
+        setCitySearchResults([]);
+        setCitySearchQuery('');
+      }
+    } catch {
+      showToast('Erro ao carregar dados da cidade no OpenStreetMap.');
+    } finally {
+      setIsBuildingCustomCity(false);
+    }
+  };
 
   const ensureLineExistsOrOpenModal = useCallback((): TransitLine | null => {
     if (activeLine) return activeLine;
@@ -492,10 +620,13 @@ export default function App() {
 
   const handleCreateLine = (e: React.FormEvent) => {
     e.preventDefault();
+    const spec = LINE_MODE_SPECS[newLineMode];
     const created: TransitLine = {
       id: createId('line'),
-      name: newLineName.trim() || `Linha ${lines.length + 1}`,
-      code: newLineCode.trim().toUpperCase() || `${newLineMode === 'vlt' ? 'V' : 'L'}${lines.length + 1}`,
+      name: newLineName.trim() || `${spec.shortLabel} ${lines.length + 1}`,
+      code:
+        newLineCode.trim().toUpperCase() ||
+        `${spec.defaultPrefix}${lines.length + 1}`,
       color: newLineColor,
       mode: newLineMode,
       stationIds: [],
@@ -504,14 +635,15 @@ export default function App() {
     };
     setLines((prev) => [...prev, created]);
     setActiveLineId(created.id);
+    setActiveElevation(spec.allowedElevations[0]);
     setShowNewLineModal(false);
     setTool('connect');
 
     const nextIdx = lines.length + 1;
     setNewLineName(`Linha ${nextIdx + 1}`);
-    setNewLineCode(`${newLineMode === 'vlt' ? 'V' : 'L'}${nextIdx + 1}`);
+    setNewLineCode(`${spec.defaultPrefix}${nextIdx + 1}`);
     setNewLineColor(LINE_COLORS[nextIdx % LINE_COLORS.length]);
-    showToast(`${created.code} (${created.mode.toUpperCase()}) criada! Clique nas estações para conectar.`);
+    showToast(`${created.code} (${spec.shortLabel}) criada! Clique nas estações para conectar.`);
   };
 
   const handleUndoLastSegment = (lineId: string) => {
@@ -734,6 +866,20 @@ export default function App() {
               -{formatCompactNumber(networkImpact.annualCo2Saved)} t/ano
             </span>
           </div>
+          {liveStats && liveStats.economy.totalDailyRiders > 0 && (
+            <div
+              className="stat-pill"
+              title={`Receita: +R$ ${liveStats.economy.revenuePerCycleMillions} mi | Operação: -R$ ${liveStats.economy.operatingCostPerCycleMillions} mi por ciclo`}
+            >
+              <span className="stat-label">Saldo / Ciclo</span>
+              <span
+                className={`stat-val ${liveStats.economy.netPerCycleMillions >= 0 ? 'accent' : 'amber'}`}
+              >
+                {liveStats.economy.netPerCycleMillions >= 0 ? '+' : ''}
+                R$ {liveStats.economy.netPerCycleMillions.toFixed(1).replace('.', ',')} mi
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="hud-actions">
@@ -847,6 +993,24 @@ export default function App() {
 
         {tool === 'station' && (
           <div className="panel-section">
+            <div className="panel-header-row">
+              <span className="panel-title">Tipo de Ponto</span>
+            </div>
+            <div className="mode-toggle">
+              <button
+                className={`mode-btn ${newStationKind === 'standard' ? 'active' : ''}`}
+                onClick={() => setNewStationKind('standard')}
+              >
+                Estação (R$ 18 mi)
+              </button>
+              <button
+                className={`mode-btn ${newStationKind === 'terminal' ? 'active' : ''}`}
+                onClick={() => setNewStationKind('terminal')}
+              >
+                Terminal (R$ 42 mi)
+              </button>
+            </div>
+
             <div className="panel-header-row">
               <span className="panel-title">Raio de Análise</span>
             </div>
@@ -979,7 +1143,10 @@ export default function App() {
             <div className="panel-section">
               <div className="panel-title">Como Conectar (Nível da Via)</div>
               <div className="elevation-list">
-                {(Object.keys(ELEVATION_SPECS) as TrackElevation[]).map((elevKey) => {
+                {(activeLine
+                  ? LINE_MODE_SPECS[activeLine.mode].allowedElevations
+                  : (Object.keys(ELEVATION_SPECS) as TrackElevation[])
+                ).map((elevKey) => {
                   const spec = ELEVATION_SPECS[elevKey];
                   return (
                     <button
@@ -993,12 +1160,7 @@ export default function App() {
                         <span className="elev-speed">{spec.maxSpeedKmh} km/h</span>
                       </div>
                       <div className="elev-meta">
-                        R$ {spec.costPerKmMillions} mi/km •{' '}
-                        {elevKey === 'underground'
-                          ? 'Túnel'
-                          : elevKey === 'street'
-                            ? 'Superfície'
-                            : 'Viaduto'}
+                        R$ {spec.costPerKmMillions} mi/km • {spec.shortLabel}
                       </div>
                     </button>
                   );
@@ -1030,7 +1192,11 @@ export default function App() {
 
         {tool === 'select' && selectedStation && (
           <div className="panel-section">
-            <div className="panel-title">Estação Selecionada</div>
+            <div className="panel-title">
+              {selectedStation.kind === 'terminal'
+                ? 'Terminal Centralizador'
+                : 'Estação Selecionada'}
+            </div>
             <div className="station-edit-box">
               <input
                 type="text"
@@ -1052,6 +1218,14 @@ export default function App() {
                   <Trash2 size={12} /> Excluir
                 </button>
               </div>
+              {selectedStation.kind !== 'terminal' && (
+                <button
+                  className="btn btn-xs btn-ghost"
+                  onClick={() => handlePromoteToTerminal(selectedStation.id)}
+                >
+                  Promover para Terminal Centralizador (-R$ 25 mi)
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -1109,8 +1283,7 @@ export default function App() {
                       <div>
                         <div className="line-card-name">{line.name}</div>
                         <div className="line-card-sub">
-                          {line.mode === 'metro' ? 'Metrô Pesado' : 'VLT (Veículo Leve)'} •{' '}
-                          {lineKm.toFixed(1)} km
+                          {LINE_MODE_SPECS[line.mode].shortLabel} • {lineKm.toFixed(1)} km
                         </div>
                       </div>
                     </div>
@@ -1180,9 +1353,11 @@ export default function App() {
                               />
                             </div>
                             <div className="telemetry-sub">
-                              Tempo médio na linha:{' '}
-                              <strong>~{lStat.avgTripMinutes} min</strong> • Intervalo:{' '}
-                              {lStat.headwayMinutes} min
+                              Tempo médio: <strong>~{lStat.avgTripMinutes} min</strong> •
+                              Intervalo: {lStat.headwayMinutes} min
+                              {lStat.multimodalBonusPct > 0
+                                ? ` • +${lStat.multimodalBonusPct}% integração`
+                                : ''}
                             </div>
                           </div>
                         );
@@ -1382,6 +1557,44 @@ export default function App() {
                 <X size={18} />
               </button>
             </div>
+
+            <form onSubmit={handleSearchCity} className="city-search-row">
+              <input
+                type="text"
+                className="text-input"
+                placeholder="Buscar qualquer cidade no OpenStreetMap (ex: Sorocaba, Tóquio, Lisboa)..."
+                value={citySearchQuery}
+                onChange={(e) => setCitySearchQuery(e.target.value)}
+              />
+              <button
+                type="submit"
+                className="btn btn-primary btn-sm"
+                disabled={isSearchingCity || isBuildingCustomCity}
+              >
+                <Search size={14} />
+                {isSearchingCity ? 'Buscando...' : 'Buscar'}
+              </button>
+            </form>
+
+            {citySearchResults.length > 0 && (
+              <div className="city-search-results">
+                {citySearchResults.map((res) => (
+                  <button
+                    key={res.id}
+                    type="button"
+                    className="city-search-item"
+                    disabled={isBuildingCustomCity}
+                    onClick={() => handleSelectCustomCity(res)}
+                  >
+                    <strong>
+                      {res.name}, {res.state}
+                    </strong>
+                    <span className="muted">{res.displayName}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div className="city-grid">
               {cities.map((city) => (
                 <button
@@ -1411,7 +1624,7 @@ export default function App() {
         <div className="modal-backdrop" onClick={() => setShowNewLineModal(false)}>
           <div className="modal-card modal-sm" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h2>Nova Linha (Metrô ou VLT)</h2>
+              <h2>Nova Linha de Transporte</h2>
               <button
                 className="btn-icon-only"
                 onClick={() => setShowNewLineModal(false)}
@@ -1422,32 +1635,27 @@ export default function App() {
             <form onSubmit={handleCreateLine} className="modal-form">
               <label className="form-label">
                 Modal
-                <div className="mode-toggle">
-                  <button
-                    type="button"
-                    className={`mode-btn ${newLineMode === 'metro' ? 'active' : ''}`}
-                    onClick={() => {
-                      setNewLineMode('metro');
-                      if (newLineCode.startsWith('V')) {
-                        setNewLineCode(`L${lines.length + 1}`);
-                      }
-                    }}
-                  >
-                    Metrô (Alta Capacidade)
-                  </button>
-                  <button
-                    type="button"
-                    className={`mode-btn ${newLineMode === 'vlt' ? 'active' : ''}`}
-                    onClick={() => {
-                      setNewLineMode('vlt');
-                      if (newLineCode.startsWith('L')) {
-                        setNewLineCode(`V${lines.length + 1}`);
-                      }
-                    }}
-                  >
-                    VLT (Leve / Urbano)
-                  </button>
+                <div className="mode-grid-4">
+                  {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((modeKey) => {
+                    const spec = LINE_MODE_SPECS[modeKey];
+                    return (
+                      <button
+                        key={modeKey}
+                        type="button"
+                        className={`mode-btn ${newLineMode === modeKey ? 'active' : ''}`}
+                        onClick={() => {
+                          setNewLineMode(modeKey);
+                          setNewLineCode(`${spec.defaultPrefix}${lines.length + 1}`);
+                          setNewLineName(`${spec.shortLabel} ${lines.length + 1}`);
+                        }}
+                      >
+                        <strong>{spec.shortLabel}</strong>
+                        <span className="mode-cap">{spec.trainCapacity} pax</span>
+                      </button>
+                    );
+                  })}
                 </div>
+                <span className="muted">{LINE_MODE_SPECS[newLineMode].description}</span>
               </label>
 
               <div className="form-row">

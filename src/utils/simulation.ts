@@ -1,6 +1,8 @@
 import {
   ELEVATION_SPECS,
+  LINE_MODE_SPECS,
   type CityPreset,
+  type LineMode,
   type Station,
   type TrackElevation,
   type TransitLine,
@@ -13,7 +15,7 @@ export interface ActiveTrain {
   lineId: string;
   lineCode: string;
   lineColor: string;
-  mode: TransitLine['mode'];
+  mode: LineMode;
   direction: 'forward' | 'backward';
   terminusName: string;
   nextStationName: string;
@@ -31,18 +33,29 @@ export interface LineLiveStats {
   occupancyPct: number;
   avgTripMinutes: number;
   headwayMinutes: number;
+  multimodalBonusPct: number;
 }
 
 export interface StationLiveQueue {
   stationId: string;
   waitingCount: number;
   demandLevel: 'low' | 'medium' | 'high' | 'critical';
+  integratedModesCount: number;
+  isTerminal: boolean;
+}
+
+export interface EconomySnapshot {
+  revenuePerCycleMillions: number;
+  operatingCostPerCycleMillions: number;
+  netPerCycleMillions: number;
+  totalDailyRiders: number;
 }
 
 export interface SimulationSnapshot {
   trains: ActiveTrain[];
   lineStats: Record<string, LineLiveStats>;
   stationQueues: Record<string, StationLiveQueue>;
+  economy: EconomySnapshot;
 }
 
 interface Hop {
@@ -59,7 +72,7 @@ interface Hop {
 
 /**
  * Computes all active trains, per-line ridership/occupancy/avg-trip-time,
- * and real-time waiting passenger queues at each station.
+ * multimodal terminal integration bonuses, station queues, and live economy.
  */
 export function computeSimulationSnapshot(
   lines: TransitLine[],
@@ -70,13 +83,32 @@ export function computeSimulationSnapshot(
   const stationsById = new Map<string, Station>();
   for (const s of stations) stationsById.set(s.id, s);
 
+  // Map which lines and modes serve each station
+  const stationLinesMap = new Map<string, TransitLine[]>();
+  const stationModesMap = new Map<string, Set<LineMode>>();
+  for (const line of lines) {
+    if (line.segments.length === 0) continue;
+    for (const sid of new Set(line.stationIds)) {
+      const list = stationLinesMap.get(sid) ?? [];
+      list.push(line);
+      stationLinesMap.set(sid, list);
+
+      const modes = stationModesMap.get(sid) ?? new Set<LineMode>();
+      modes.add(line.mode);
+      stationModesMap.set(sid, modes);
+    }
+  }
+
   const trains: ActiveTrain[] = [];
   const lineStats: Record<string, LineLiveStats> = {};
   const stationQueues: Record<string, StationLiveQueue> = {};
 
-  // Track last time a train visited each station (in simTimeSeconds) to drive realistic queue build-up & boarding
   const stationVisitIntervals = new Map<string, number>();
   const stationArrivalFactor = new Map<string, number>();
+
+  let totalDailyRiders = 0;
+  let totalOperatingCostPerCycle = 0;
+  let totalTerminalIntegrationBonus = 0;
 
   for (const line of lines) {
     if (line.segments.length === 0 || line.stationIds.length < 2) {
@@ -87,6 +119,7 @@ export function computeSimulationSnapshot(
         occupancyPct: 0,
         avgTripMinutes: 0,
         headwayMinutes: 0,
+        multimodalBonusPct: 0,
       };
       continue;
     }
@@ -106,8 +139,8 @@ export function computeSimulationSnapshot(
       const speedKmh = ELEVATION_SPECS[seg.elevation].maxSpeedKmh;
       const effectiveKmPerSec = (speedKmh / 3600) * 14;
       const travelTimeSec = Math.max(2.2, seg.distanceKm / effectiveKmPerSec);
-      const dwellTimeSec = line.mode === 'metro' ? 1.4 : 1.1;
-      const realSegMin = (seg.distanceKm / speedKmh) * 60 + 0.6; // travel + dwell
+      const dwellTimeSec = line.mode === 'metro' ? 1.4 : line.mode === 'bus' ? 0.9 : 1.1;
+      const realSegMin = (seg.distanceKm / speedKmh) * 60 + 0.6;
       oneWayRealMinutes += realSegMin;
 
       forwardHops.push({
@@ -148,43 +181,66 @@ export function computeSimulationSnapshot(
       Number(((oneWayRealMinutes * 2) / totalTrains).toFixed(1))
     );
 
-    // Compute line demand from its unique stations
     const uniqueStationIds = Array.from(new Set(line.stationIds));
     let totalStationDemand = 0;
+    let multimodalBonusPct = 0;
+
     for (const sid of uniqueStationIds) {
       const st = stationsById.get(sid);
       if (!st) continue;
       const imp =
         st.impact ?? estimateStationImpact(st.lat, st.lng, city, [], 'underground');
-      totalStationDemand += imp.dailyPassengers;
+
+      const linesHere = stationLinesMap.get(sid)?.length ?? 1;
+      const modesHere = stationModesMap.get(sid)?.size ?? 1;
+      const isTerminal = st.kind === 'terminal';
+
+      let stationMult = 1;
+      if (isTerminal && linesHere >= 2) {
+        stationMult += 0.35 + Math.max(0, modesHere - 1) * 0.2;
+        multimodalBonusPct += Math.round((stationMult - 1) * 100);
+        totalTerminalIntegrationBonus += 0.08;
+      } else if (linesHere >= 2) {
+        stationMult += 0.15 + Math.max(0, modesHere - 1) * 0.1;
+        multimodalBonusPct += Math.round((stationMult - 1) * 100);
+      }
+
+      totalStationDemand += imp.dailyPassengers * stationMult;
     }
 
-    // Network effect: longer lines with more stations attract higher share
-    const networkBonus = Math.min(1.45, 0.55 + uniqueStationIds.length * 0.11);
-    const dailyRiders = Math.round(totalStationDemand * networkBonus);
+    const networkBonus = Math.min(1.5, 0.55 + uniqueStationIds.length * 0.11);
+    const modeDemandFactor =
+      line.mode === 'metro'
+        ? 1.0
+        : line.mode === 'vlt'
+          ? 0.78
+          : line.mode === 'bus'
+            ? 0.55
+            : 0.45;
+    const dailyRiders = Math.round(totalStationDemand * networkBonus * modeDemandFactor);
+    totalDailyRiders += dailyRiders;
 
-    // Average user trip is ~58% of the one-way line length + half headway wait
     const avgTripMinutes = Math.max(
       2,
       Math.round(oneWayRealMinutes * 0.58 + headwayMinutes * 0.35)
     );
 
-    // Peak-hour simultaneous riders on the line (~11% of daily riders in peak hour,
-    // scaled by trip duration / 60 min)
     const peakHourRiders = dailyRiders * 0.115;
     const wave = 1 + 0.14 * Math.sin(simTimeSeconds * 0.25);
     const activeRiders = Math.max(
-      40,
+      25,
       Math.round(((peakHourRiders * avgTripMinutes) / 60) * wave)
     );
 
-    // Capacity per train: Metro ~1200 pax, VLT ~420 pax
-    const trainCapacity = line.mode === 'metro' ? 1200 : 420;
+    const trainCapacity = LINE_MODE_SPECS[line.mode].trainCapacity;
     const totalLineCapacity = totalTrains * trainCapacity;
     const occupancyPct = Math.min(
-      135,
+      140,
       Math.max(4, Math.round((activeRiders / totalLineCapacity) * 100))
     );
+
+    totalOperatingCostPerCycle +=
+      totalTrains * LINE_MODE_SPECS[line.mode].operatingCostPerVehicleMillions;
 
     lineStats[line.id] = {
       lineId: line.id,
@@ -193,9 +249,9 @@ export function computeSimulationSnapshot(
       occupancyPct,
       avgTripMinutes,
       headwayMinutes,
+      multimodalBonusPct: Math.min(120, multimodalBonusPct),
     };
 
-    // Advance trains and track station arrivals
     for (let i = 0; i < totalTrains; i++) {
       const phaseOffset = (i / totalTrains) * roundTripDuration;
       let t = (simTimeSeconds + phaseOffset) % roundTripDuration;
@@ -215,10 +271,8 @@ export function computeSimulationSnapshot(
       const pos = interpolateLatLng(chosenHop.from, chosenHop.to, progress);
       const bearing = bearingDegrees(chosenHop.from, chosenHop.to);
 
-      // Update station queue cycle based on train proximity to destination station
       const sid = chosenHop.to.id;
       const prevMin = stationVisitIntervals.get(sid) ?? 1;
-      // 0 when dwelling at station, ramps up to ~1 right before next train arrives
       const cycleProgress = isDwelling ? 0.05 : Math.min(1, progress);
       stationVisitIntervals.set(sid, Math.min(prevMin, 1 - cycleProgress * 0.85));
       stationArrivalFactor.set(
@@ -244,21 +298,24 @@ export function computeSimulationSnapshot(
     }
   }
 
-  // Compute waiting passengers at each connected station
   for (const st of stations) {
-    const isConnected = lines.some((l) => l.stationIds.includes(st.id));
-    if (!isConnected) {
+    const linesHere = stationLinesMap.get(st.id)?.length ?? 0;
+    const modesHere = stationModesMap.get(st.id)?.size ?? 0;
+    const isTerminal = st.kind === 'terminal';
+
+    if (linesHere === 0) {
       stationQueues[st.id] = {
         stationId: st.id,
         waitingCount: 0,
         demandLevel: 'low',
+        integratedModesCount: 0,
+        isTerminal,
       };
       continue;
     }
 
     const imp =
       st.impact ?? estimateStationImpact(st.lat, st.lng, city, [], 'underground');
-    // Peak arrivals per minute at this station
     const paxPerMinute = (imp.dailyPassengers * 0.11) / 60;
     const headwayFactor = Math.min(2.5, (stationArrivalFactor.get(st.id) ?? 6) / 6);
     const cyclePhase = stationVisitIntervals.get(st.id) ?? 0.5;
@@ -269,12 +326,14 @@ export function computeSimulationSnapshot(
       Math.round(paxPerMinute * 2.2 * headwayFactor * (0.25 + cyclePhase) * jitter)
     );
 
+    // Centralizing Terminals have 2.2x larger platform capacity before crowding
+    const capMult = isTerminal ? 2.2 : 1.0;
     const demandLevel: StationLiveQueue['demandLevel'] =
-      waitingCount >= 180
+      waitingCount >= 180 * capMult
         ? 'critical'
-        : waitingCount >= 100
+        : waitingCount >= 100 * capMult
           ? 'high'
-          : waitingCount >= 45
+          : waitingCount >= 45 * capMult
             ? 'medium'
             : 'low';
 
@@ -282,8 +341,29 @@ export function computeSimulationSnapshot(
       stationId: st.id,
       waitingCount,
       demandLevel,
+      integratedModesCount: modesHere,
+      isTerminal,
     };
   }
 
-  return { trains, lineStats, stationQueues };
+  // Economy calculation per 15s simulation cycle
+  const revenuePerCycleMillions = Number(
+    (totalDailyRiders * 0.00014 + totalTerminalIntegrationBonus).toFixed(2)
+  );
+  const operatingCostPerCycleMillions = Number(totalOperatingCostPerCycle.toFixed(2));
+  const netPerCycleMillions = Number(
+    (revenuePerCycleMillions - operatingCostPerCycleMillions).toFixed(2)
+  );
+
+  return {
+    trains,
+    lineStats,
+    stationQueues,
+    economy: {
+      revenuePerCycleMillions,
+      operatingCostPerCycleMillions,
+      netPerCycleMillions,
+      totalDailyRiders,
+    },
+  };
 }
