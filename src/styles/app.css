@@ -1911,3 +1911,25 @@ body,
   gap: 6px;
   font-size: 11px;
 }
+
+/* Pier Pin, Waterway Preview & Span-2 Button */
+.station-pin.is-pier .station-dot {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: #083344;
+  color: #cffafe;
+  font-size: 9px;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  border: 2.5px solid var(--ring-color, #06b6d4);
+}
+
+.elev-preview.waterway {
+  border-top: 3px dashed #06b6d4;
+}
+
+.mode-btn.span-2 {
+  grid-column: span 2;
+}

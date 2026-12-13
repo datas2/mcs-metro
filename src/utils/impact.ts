@@ -37,8 +37,11 @@ const MODE_RIDERSHIP_MULT: Record<LineMode, number> = {
   metro: 1.0,
   monorail: 0.88,
   vlt: 0.78,
-  bus: 0.56,
+  brt: 0.74,
+  trolleybus: 0.62,
+  bus: 0.54,
   cable_car: 0.46,
+  ferry: 0.64,
   intercity: 1.15,
 };
 
@@ -46,16 +49,22 @@ const MODE_CAR_REPLACEMENT_MULT: Record<LineMode, number> = {
   metro: 1.12,
   monorail: 1.05,
   vlt: 0.96,
+  brt: 0.9,
+  trolleybus: 0.76,
   cable_car: 0.78,
-  bus: 0.66,
+  ferry: 0.88,
+  bus: 0.64,
   intercity: 1.35,
 };
 
 const MODE_TIME_BONUS_MIN: Record<LineMode, number> = {
   metro: 6,
   monorail: 4,
+  brt: 3,
   cable_car: 3,
+  ferry: 4,
   vlt: 1,
+  trolleybus: -1,
   bus: -3,
   intercity: 28,
 };
@@ -133,9 +142,11 @@ export function estimateStationImpact(
       ? 1.25
       : stationKind === 'regional_station'
         ? 1.18
-        : stationKind === 'bus_stop'
-          ? 0.75
-          : 1.0;
+        : stationKind === 'pier'
+          ? 0.92
+          : stationKind === 'bus_stop'
+            ? 0.75
+            : 1.0;
   const rawPassengers =
     (population5km * 0.058 + poleTripAttraction * 0.35) *
     MODE_RIDERSHIP_MULT[mode] *
@@ -154,7 +165,9 @@ export function estimateStationImpact(
   // 4. Construction CO2 (tCO2e) vs Annual CO2 Saved (tCO2e/year)
   let constructionCo2Tons: number;
   if (stationKind === 'bus_stop') {
-    constructionCo2Tons = 45;
+    constructionCo2Tons = mode === 'trolleybus' ? 95 : 45;
+  } else if (stationKind === 'pier' || mode === 'ferry') {
+    constructionCo2Tons = 380;
   } else if (stationKind === 'regional_station' || mode === 'intercity') {
     constructionCo2Tons = elevation === 'underground' ? 6200 : 4100;
   } else {
@@ -163,27 +176,40 @@ export function estimateStationImpact(
         ? 540
         : mode === 'bus'
           ? 240
-          : mode === 'monorail'
-            ? 1480
-            : mode === 'vlt'
-              ? elevation === 'underground'
-                ? 2400
-                : elevation === 'elevated'
-                  ? 1550
-                  : 680
-              : elevation === 'underground'
-                ? 3800
-                : elevation === 'elevated'
-                  ? 2350
-                  : 1450;
+          : mode === 'trolleybus'
+            ? 320
+            : mode === 'brt'
+              ? 620
+              : mode === 'monorail'
+                ? 1480
+                : mode === 'vlt'
+                  ? elevation === 'underground'
+                    ? 2400
+                    : elevation === 'elevated'
+                      ? 1550
+                      : 680
+                  : elevation === 'underground'
+                    ? 3800
+                    : elevation === 'elevated'
+                      ? 2350
+                      : 1450;
 
     constructionCo2Tons = Math.round(
       baseByModeAndElev * (stationKind === 'terminal' ? 1.55 : 1.0)
     );
   }
 
-  // Regional rail avoids long highway trips & regional flights (~2.2 tCO2/car-equiv/yr)
-  const co2PerCarYear = mode === 'intercity' ? 2.15 : mode === 'bus' ? 0.64 : 0.82;
+  // Trolleybus & rail are zero-tailpipe; buses & ferries have operational fuel offset
+  const co2PerCarYear =
+    mode === 'intercity'
+      ? 2.15
+      : mode === 'bus' || mode === 'brt'
+        ? 0.66
+        : mode === 'ferry'
+          ? 0.72
+          : mode === 'trolleybus'
+            ? 0.92
+            : 0.85;
   const annualCo2SavedTons = Math.max(
     30,
     Math.round(carsRemovedPerDay * co2PerCarYear)

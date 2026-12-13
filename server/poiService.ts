@@ -36,6 +36,15 @@ function classifyOsmTags(tags: Record<string, string>): PoiCategory | null {
   }
   if (leisure === 'park' || leisure === 'garden') return 'park';
   if (amenity === 'bus_station') return 'bus_terminal';
+  if (tags.aeroway === 'aerodrome' || tags.aeroway === 'terminal') return 'airport';
+  if (
+    amenity === 'ferry_terminal' ||
+    tags.harbour === 'yes' ||
+    landuse === 'port' ||
+    tags.industrial === 'port'
+  ) {
+    return 'port';
+  }
   return null;
 }
 
@@ -83,10 +92,12 @@ export async function fetchStationPoiSummary(
     const query = `
       [out:json][timeout:4];
       (
-        nwr["amenity"~"marketplace|place_of_worship|hospital|clinic|grave_yard|school|kindergarten|university|college|theatre|cinema|arts_centre|police|fire_station|bus_station"](around:1500,${lat},${lng});
+        nwr["amenity"~"marketplace|place_of_worship|hospital|clinic|grave_yard|school|kindergarten|university|college|theatre|cinema|arts_centre|police|fire_station|bus_station|ferry_terminal"](around:1500,${lat},${lng});
+        nwr["aeroway"~"aerodrome|terminal"](around:2500,${lat},${lng});
+        nwr["harbour"="yes"](around:2000,${lat},${lng});
         nwr["shop"](around:1200,${lat},${lng});
         nwr["leisure"~"park|garden|sports_centre|stadium|fitness_centre"](around:1500,${lat},${lng});
-        nwr["landuse"~"cemetery|recreation_ground"](around:1500,${lat},${lng});
+        nwr["landuse"~"cemetery|recreation_ground|port"](around:1500,${lat},${lng});
       );
       out center 180;
     `;

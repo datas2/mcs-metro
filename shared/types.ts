@@ -1,6 +1,15 @@
-export type TrackElevation = 'underground' | 'street' | 'elevated' | 'aerial';
-export type LineMode = 'metro' | 'vlt' | 'monorail' | 'bus' | 'cable_car' | 'intercity';
-export type StationKind = 'bus_stop' | 'standard' | 'regional_station' | 'terminal';
+export type TrackElevation = 'underground' | 'street' | 'elevated' | 'aerial' | 'waterway';
+export type LineMode =
+  | 'metro'
+  | 'vlt'
+  | 'monorail'
+  | 'bus'
+  | 'brt'
+  | 'trolleybus'
+  | 'cable_car'
+  | 'ferry'
+  | 'intercity';
+export type StationKind = 'bus_stop' | 'pier' | 'standard' | 'regional_station' | 'terminal';
 export type IntercitySpeedTier = 'medium' | 'high' | 'ultra';
 
 export interface IntercityTierSpec {
@@ -57,14 +66,21 @@ export const STATION_KIND_SPECS: Record<StationKind, StationKindSpec> = {
     label: 'Ponto de Ônibus',
     costMillions: 2,
     refundMillions: 1.5,
-    allowedModes: ['bus'],
+    allowedModes: ['bus', 'trolleybus'],
+  },
+  pier: {
+    id: 'pier',
+    label: 'Atracadouro',
+    costMillions: 12,
+    refundMillions: 8,
+    allowedModes: ['ferry'],
   },
   standard: {
     id: 'standard',
     label: 'Estação',
     costMillions: 18,
     refundMillions: 12,
-    allowedModes: ['metro', 'vlt', 'monorail', 'cable_car'],
+    allowedModes: ['metro', 'vlt', 'monorail', 'brt', 'trolleybus', 'cable_car'],
   },
   regional_station: {
     id: 'regional_station',
@@ -78,7 +94,17 @@ export const STATION_KIND_SPECS: Record<StationKind, StationKindSpec> = {
     label: 'Terminal Centralizador',
     costMillions: 42,
     refundMillions: 28,
-    allowedModes: ['metro', 'vlt', 'monorail', 'bus', 'cable_car', 'intercity'],
+    allowedModes: [
+      'metro',
+      'vlt',
+      'monorail',
+      'bus',
+      'brt',
+      'trolleybus',
+      'cable_car',
+      'ferry',
+      'intercity',
+    ],
   },
 };
 
@@ -138,7 +164,9 @@ export type PoiCategory =
   | 'fire_station'
   | 'recreation'
   | 'park'
-  | 'bus_terminal';
+  | 'bus_terminal'
+  | 'airport'
+  | 'port';
 
 export interface StationPoiSummary {
   counts: Partial<Record<PoiCategory, number>>;
@@ -239,6 +267,18 @@ export function getVehicleCapacity(
     const b = line.busType ?? 'conventional';
     return BUS_VEHICLE_SPECS[b].capacity;
   }
+  if (line.mode === 'brt') {
+    const w = Math.max(1, Math.min(3, line.wagons ?? 2));
+    return w === 1 ? 160 : w === 2 ? 220 : 280;
+  }
+  if (line.mode === 'trolleybus') {
+    const w = Math.max(1, Math.min(2, line.wagons ?? 1));
+    return w === 1 ? 95 : 165;
+  }
+  if (line.mode === 'ferry') {
+    const w = Math.max(1, Math.min(3, line.wagons ?? 2));
+    return w === 1 ? 180 : w === 2 ? 320 : 550;
+  }
   // cable_car: 1 = 8 pax, 2 = 15 pax, 3 = 30 pax
   const c = Math.max(1, Math.min(3, line.wagons ?? 2));
   return c === 1 ? 8 : c === 2 ? 15 : 30;
@@ -269,6 +309,18 @@ export function getVehicleOperatingCostMillions(
     const b = line.busType ?? 'conventional';
     return Number((base * BUS_VEHICLE_SPECS[b].operatingCostMultiplier).toFixed(2));
   }
+  if (line.mode === 'brt') {
+    const w = Math.max(1, Math.min(3, line.wagons ?? 2));
+    return Number((base * (w === 1 ? 0.78 : w === 2 ? 1.0 : 1.32)).toFixed(2));
+  }
+  if (line.mode === 'trolleybus') {
+    const w = Math.max(1, Math.min(2, line.wagons ?? 1));
+    return Number((base * (w === 1 ? 0.9 : 1.35)).toFixed(2));
+  }
+  if (line.mode === 'ferry') {
+    const w = Math.max(1, Math.min(3, line.wagons ?? 2));
+    return Number((base * (w === 1 ? 0.72 : w === 2 ? 1.0 : 1.48)).toFixed(2));
+  }
   const c = Math.max(1, Math.min(3, line.wagons ?? 2));
   return Number((base * (c === 1 ? 0.75 : c === 2 ? 1.0 : 1.45)).toFixed(2));
 }
@@ -279,8 +331,14 @@ export function getMaxFleetPerDirection(line: TransitLine): number {
   if (line.mode === 'cable_car') {
     return Math.max(8, Math.min(60, Math.round(6 + lineKm * 6 + stationCount * 2)));
   }
-  if (line.mode === 'bus') {
+  if (line.mode === 'bus' || line.mode === 'trolleybus') {
     return Math.max(8, Math.min(60, Math.round(5 + lineKm * 3.5 + stationCount * 2)));
+  }
+  if (line.mode === 'brt') {
+    return Math.max(8, Math.min(45, Math.round(4 + lineKm * 3.0 + stationCount * 1.8)));
+  }
+  if (line.mode === 'ferry') {
+    return Math.max(4, Math.min(24, Math.round(2 + lineKm * 1.2 + stationCount)));
   }
   if (line.mode === 'vlt' || line.mode === 'monorail') {
     return Math.max(6, Math.min(40, Math.round(4 + lineKm * 2.5 + stationCount * 1.5)));
@@ -318,7 +376,10 @@ export const DEFAULT_TARIFF_CONFIG: TariffConfig = {
     vlt: 4.8,
     monorail: 5.0,
     bus: 4.4,
+    brt: 4.8,
+    trolleybus: 4.5,
     cable_car: 3.8,
+    ferry: 5.5,
     intercity: 25.0,
   },
   intercityFares: {
@@ -361,6 +422,7 @@ export interface LineModeSpec {
   shortLabel: string;
   defaultPrefix: string;
   trainCapacity: number;
+  implementationCostMillions: number;
   costMultiplier: number;
   operatingCostPerVehicleMillions: number;
   allowedElevations: TrackElevation[];
@@ -374,6 +436,7 @@ export const LINE_MODE_SPECS: Record<LineMode, LineModeSpec> = {
     shortLabel: 'Metrô',
     defaultPrefix: 'L',
     trainCapacity: 1200,
+    implementationCostMillions: 120,
     costMultiplier: 1.0,
     operatingCostPerVehicleMillions: 1.4,
     allowedElevations: ['underground', 'elevated', 'street'],
@@ -385,6 +448,7 @@ export const LINE_MODE_SPECS: Record<LineMode, LineModeSpec> = {
     shortLabel: 'VLT',
     defaultPrefix: 'V',
     trainCapacity: 420,
+    implementationCostMillions: 55,
     costMultiplier: 0.65,
     operatingCostPerVehicleMillions: 0.65,
     allowedElevations: ['street', 'elevated', 'underground'],
@@ -396,6 +460,7 @@ export const LINE_MODE_SPECS: Record<LineMode, LineModeSpec> = {
     shortLabel: 'Monotrilho',
     defaultPrefix: 'M',
     trainCapacity: 640,
+    implementationCostMillions: 65,
     costMultiplier: 0.74,
     operatingCostPerVehicleMillions: 0.82,
     allowedElevations: ['elevated'],
@@ -403,14 +468,39 @@ export const LINE_MODE_SPECS: Record<LineMode, LineModeSpec> = {
   },
   bus: {
     id: 'bus',
-    label: 'Ônibus / BRT',
+    label: 'Ônibus Convencional',
     shortLabel: 'Ônibus',
     defaultPrefix: 'B',
-    trainCapacity: 160,
-    costMultiplier: 0.28,
-    operatingCostPerVehicleMillions: 0.25,
+    trainCapacity: 95,
+    implementationCostMillions: 5,
+    costMultiplier: 0.22,
+    operatingCostPerVehicleMillions: 0.22,
     allowedElevations: ['street', 'elevated'],
-    description: 'Baixo custo e alta capilaridade para alimentar terminais.',
+    description: 'Sentido único, baixo custo e alta capilaridade nos bairros.',
+  },
+  brt: {
+    id: 'brt',
+    label: 'BRT (Corredor Exclusivo)',
+    shortLabel: 'BRT',
+    defaultPrefix: 'E',
+    trainCapacity: 240,
+    implementationCostMillions: 35,
+    costMultiplier: 0.48,
+    operatingCostPerVehicleMillions: 0.42,
+    allowedElevations: ['street', 'elevated'],
+    description: 'Bi-direcional em canaleta exclusiva com embarque rápido (60 km/h).',
+  },
+  trolleybus: {
+    id: 'trolleybus',
+    label: 'Trólebus (Elétrico)',
+    shortLabel: 'Trólebus',
+    defaultPrefix: 'EL',
+    trainCapacity: 115,
+    implementationCostMillions: 18,
+    costMultiplier: 0.36,
+    operatingCostPerVehicleMillions: 0.26,
+    allowedElevations: ['street'],
+    description: 'Ônibus elétrico com catenária aérea e zero CO₂ operacional.',
   },
   cable_car: {
     id: 'cable_car',
@@ -418,10 +508,23 @@ export const LINE_MODE_SPECS: Record<LineMode, LineModeSpec> = {
     shortLabel: 'Teleférico',
     defaultPrefix: 'T',
     trainCapacity: 110,
+    implementationCostMillions: 28,
     costMultiplier: 0.45,
     operatingCostPerVehicleMillions: 0.35,
     allowedElevations: ['aerial'],
     description: 'Cabo aéreo ideal para morros, rios e vãos sem trânsito.',
+  },
+  ferry: {
+    id: 'ferry',
+    label: 'Balsa / Barca / Ferry',
+    shortLabel: 'Balsa',
+    defaultPrefix: 'H',
+    trainCapacity: 320,
+    implementationCostMillions: 22,
+    costMultiplier: 0.3,
+    operatingCostPerVehicleMillions: 0.45,
+    allowedElevations: ['waterway'],
+    description: 'Transporte aquaviário em rios, lagos e oceanos via atracadouros.',
   },
   intercity: {
     id: 'intercity',
@@ -429,6 +532,7 @@ export const LINE_MODE_SPECS: Record<LineMode, LineModeSpec> = {
     shortLabel: 'Regional/TAV',
     defaultPrefix: 'R',
     trainCapacity: 900,
+    implementationCostMillions: 180,
     costMultiplier: 1.15,
     operatingCostPerVehicleMillions: 2.1,
     allowedElevations: ['elevated', 'underground', 'street'],
@@ -451,7 +555,7 @@ export const ELEVATION_SPECS: Record<TrackElevation, ElevationSpec> = {
     shortLabel: 'Superfície',
     costPerKmMillions: 45,
     maxSpeedKmh: 42,
-    description: 'Via em superfície ou corredor exclusivo. Ideal para VLT e Ônibus/BRT.',
+    description: 'Via em superfície ou corredor exclusivo.',
   },
   elevated: {
     id: 'elevated',
@@ -468,6 +572,14 @@ export const ELEVATION_SPECS: Record<TrackElevation, ElevationSpec> = {
     costPerKmMillions: 52,
     maxSpeedKmh: 34,
     description: 'Cabos suspensos com torres. Supera morros, rios e áreas densas.',
+  },
+  waterway: {
+    id: 'waterway',
+    label: 'Hidrovia (Água)',
+    shortLabel: 'Hidrovia',
+    costPerKmMillions: 14,
+    maxSpeedKmh: 38,
+    description: 'Rota aquaviária em rios, lagos e oceanos ligando atracadouros.',
   },
 };
 

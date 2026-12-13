@@ -13,7 +13,10 @@ import {
 } from '../../shared/types';
 import { bearingDegrees, interpolateLatLng } from './geo';
 import { estimateStationImpact } from './impact';
-import { computePoiDemandForStation } from './poiEngine';
+import {
+  computePoiDemandForStation,
+  hasPortOrAirportConnection,
+} from './poiEngine';
 import {
   INITIAL_WEEK_MINUTES,
   getTimeDemandMultiplier,
@@ -46,6 +49,7 @@ export interface LineLiveStats {
   avgTripMinutes: number;
   headwayMinutes: number;
   multimodalBonusPct: number;
+  portOrAirportTag: 'airport' | 'port' | null;
 }
 
 export interface StationLiveQueue {
@@ -133,7 +137,10 @@ export function computeSimulationSnapshot(
     vlt: 0,
     monorail: 0,
     bus: 0,
+    brt: 0,
+    trolleybus: 0,
     cable_car: 0,
+    ferry: 0,
     intercity: 0,
   };
   const operatingCostByModeMillions: Record<LineMode, number> = {
@@ -141,7 +148,10 @@ export function computeSimulationSnapshot(
     vlt: 0,
     monorail: 0,
     bus: 0,
+    brt: 0,
+    trolleybus: 0,
     cable_car: 0,
+    ferry: 0,
     intercity: 0,
   };
 
@@ -164,6 +174,7 @@ export function computeSimulationSnapshot(
         avgTripMinutes: 0,
         headwayMinutes: 0,
         multimodalBonusPct: 0,
+        portOrAirportTag: null,
       };
       continue;
     }
@@ -187,7 +198,11 @@ export function computeSimulationSnapshot(
           ? INTERCITY_TIER_SPECS[line.intercityTier ?? 'high'].speedKmh
           : line.mode === 'monorail'
             ? 75
-            : ELEVATION_SPECS[seg.elevation].maxSpeedKmh;
+            : line.mode === 'brt'
+              ? 60
+              : line.mode === 'trolleybus'
+                ? 38
+                : ELEVATION_SPECS[seg.elevation].maxSpeedKmh;
       const effectiveKmPerSec = (speedKmh / 3600) * 14;
       const travelTimeSec = Math.max(2.2, seg.distanceKm / effectiveKmPerSec);
       const dwellTimeSec = line.mode === 'metro' ? 1.4 : line.mode === 'bus' ? 0.9 : 1.1;
@@ -243,6 +258,8 @@ export function computeSimulationSnapshot(
     const uniqueStationIds = Array.from(new Set(line.stationIds));
     let totalStationDemand = 0;
     let multimodalBonusPct = 0;
+    let portOrAirportTag: 'airport' | 'port' | null = null;
+    let portAirportRevenueBonus = 0;
 
     for (const sid of uniqueStationIds) {
       const st = stationsById.get(sid);
@@ -262,6 +279,15 @@ export function computeSimulationSnapshot(
       } else if (linesHere >= 2) {
         stationMult += 0.15 + Math.max(0, modesHere - 1) * 0.1;
         multimodalBonusPct += Math.round((stationMult - 1) * 100);
+      }
+
+      const hubType = hasPortOrAirportConnection(st, city);
+      if (hubType) {
+        stationMult += 0.4;
+        portAirportRevenueBonus += 0.12;
+        if (!portOrAirportTag || hubType === 'airport') {
+          portOrAirportTag = hubType;
+        }
       }
 
       const timeMult = getTimeDemandMultiplier(clock.dayIndex, clock.hour, city, st);
@@ -310,9 +336,15 @@ export function computeSimulationSnapshot(
             ? 0.88
             : line.mode === 'vlt'
               ? 0.78
-              : line.mode === 'bus'
-                ? 0.55
-                : 0.45;
+              : line.mode === 'brt'
+                ? 0.74
+                : line.mode === 'ferry'
+                  ? 0.64
+                  : line.mode === 'trolleybus'
+                    ? 0.62
+                    : line.mode === 'bus'
+                      ? 0.54
+                      : 0.45;
     const intercityIntFactor =
       line.mode === 'intercity' && tariffConfig.intercityUrbanIntegration && multimodalBonusPct > 0
         ? 1.12
@@ -332,7 +364,8 @@ export function computeSimulationSnapshot(
     const transferDiscount =
       tariffConfig.integrationEnabled && multimodalBonusPct > 0 ? 0.84 : 1.0;
     const lineRevenue =
-      dailyRiders * (lineFareBrl / 5.0) * 0.00014 * transferDiscount;
+      dailyRiders * (lineFareBrl / 5.0) * 0.00014 * transferDiscount +
+      portAirportRevenueBonus;
     totalTicketRevenuePerCycle += lineRevenue;
     revenueByModeMillions[line.mode] = Number(
       (revenueByModeMillions[line.mode] + lineRevenue).toFixed(2)
@@ -372,6 +405,7 @@ export function computeSimulationSnapshot(
       avgTripMinutes,
       headwayMinutes,
       multimodalBonusPct: Math.min(120, multimodalBonusPct),
+      portOrAirportTag,
     };
 
     for (let i = 0; i < totalTrains; i++) {

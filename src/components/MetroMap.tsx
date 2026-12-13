@@ -471,6 +471,27 @@ export function MetroMap({
             `<strong>${line.code} — ${line.name}</strong><br/>${from.name} ⇄ ${to.name}<br/>Cabo Aéreo (Teleférico) • ${seg.distanceKm.toFixed(2)} km`,
             { sticky: true }
           );
+        } else if (seg.elevation === 'waterway') {
+          // Waterway / Ferry: deep aqua wake + dashed maritime route
+          L.polyline(latlngs, {
+            color: '#0e7490',
+            weight: 7,
+            opacity: 0.35,
+            lineCap: 'round',
+          }).addTo(tracksLayer);
+
+          const ferryLine = L.polyline(latlngs, {
+            color: line.color,
+            weight: 4,
+            opacity: 0.95,
+            dashArray: '8, 8',
+            lineCap: 'round',
+          }).addTo(tracksLayer);
+
+          ferryLine.bindTooltip(
+            `<strong>${line.code} — ${line.name}</strong><br/>${from.name} ⇄ ${to.name}<br/>Hidrovia (Balsa/Barca) • ${seg.distanceKm.toFixed(2)} km`,
+            { sticky: true }
+          );
         } else {
           // Street level (superfície)
           L.polyline(latlngs, {
@@ -506,6 +527,7 @@ export function MetroMap({
       const isHub = colors.length > 1;
       const isTerminal = station.kind === 'terminal';
       const isBusStop = station.kind === 'bus_stop';
+      const isPier = station.kind === 'pier';
       const isRegional = station.kind === 'regional_station';
       const isOrigin = station.id === connectFromStationId;
       const isSelected = station.id === selectedStationId;
@@ -514,7 +536,14 @@ export function MetroMap({
         ? '#f59e0b'
         : isSelected
           ? '#38bdf8'
-          : colors[0] ?? (isBusStop ? '#64748b' : isRegional ? '#a855f7' : '#334155');
+          : colors[0] ??
+            (isBusStop
+              ? '#64748b'
+              : isPier
+                ? '#06b6d4'
+                : isRegional
+                  ? '#a855f7'
+                  : '#334155');
 
       const modesTag =
         modes.length > 0
@@ -524,8 +553,8 @@ export function MetroMap({
           : '';
 
       const iconHtml = `
-        <div class="station-pin ${isHub ? 'is-hub' : ''} ${isTerminal ? 'is-terminal' : ''} ${isBusStop ? 'is-bus-stop' : ''} ${isRegional ? 'is-regional-station' : ''} ${isOrigin ? 'is-origin' : ''} ${isSelected ? 'is-selected' : ''}" style="--ring-color: ${ringColor}">
-          <span class="station-dot">${isTerminal ? 'T' : isBusStop ? 'B' : isRegional ? 'R' : ''}</span>
+        <div class="station-pin ${isHub ? 'is-hub' : ''} ${isTerminal ? 'is-terminal' : ''} ${isBusStop ? 'is-bus-stop' : ''} ${isPier ? 'is-pier' : ''} ${isRegional ? 'is-regional-station' : ''} ${isOrigin ? 'is-origin' : ''} ${isSelected ? 'is-selected' : ''}" style="--ring-color: ${ringColor}">
+          <span class="station-dot">${isTerminal ? 'T' : isBusStop ? 'B' : isPier ? 'A' : isRegional ? 'R' : ''}</span>
           <span class="station-queue-badge" style="display:none">0</span>
           <span class="station-label">${isTerminal ? '⇄ ' : ''}${station.name}${modesTag ? ` · ${modesTag}` : ''}</span>
         </div>

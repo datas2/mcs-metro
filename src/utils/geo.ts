@@ -45,13 +45,15 @@ export function calculateSegmentCostMillions(
   const fixedStationTieIn =
     elevation === 'underground'
       ? 25
-      : mode === 'bus'
-        ? 2
-        : mode === 'cable_car'
-          ? 5
-          : mode === 'intercity'
-            ? 18
-            : 8;
+      : mode === 'bus' || mode === 'trolleybus'
+        ? 3
+        : mode === 'brt' || mode === 'ferry'
+          ? 6
+          : mode === 'cable_car'
+            ? 5
+            : mode === 'intercity'
+              ? 18
+              : 8;
   return Number(
     ((distanceKm * basePerKm * modeMultiplier + fixedStationTieIn) * complexityFactor).toFixed(1)
   );
