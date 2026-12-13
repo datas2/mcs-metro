@@ -714,11 +714,40 @@ export default function App() {
   const handleDeleteLine = (lineId: string) => {
     const line = lines.find((l) => l.id === lineId);
     if (!line) return;
-    const refund = line.segments.reduce((acc, s) => acc + s.costMillions * 0.8, 0);
-    setLines((prev) => prev.filter((l) => l.id !== lineId));
+
+    const remainingLines = lines.filter((l) => l.id !== lineId);
+    const usedByOtherLines = new Set<string>();
+    for (const other of remainingLines) {
+      for (const sid of other.stationIds) usedByOtherLines.add(sid);
+    }
+
+    const stationsToDelete = new Set(
+      line.stationIds.filter((sid) => !usedByOtherLines.has(sid))
+    );
+
+    const segmentRefund = line.segments.reduce(
+      (acc, s) => acc + s.costMillions * 0.8,
+      0
+    );
+    const stationRefund = stationsToDelete.size * 12;
+
+    setLines(remainingLines);
+    if (stationsToDelete.size > 0) {
+      setStations((prev) => prev.filter((s) => !stationsToDelete.has(s.id)));
+      if (selectedStationId && stationsToDelete.has(selectedStationId)) {
+        setSelectedStationId(null);
+      }
+      if (connectFromStationId && stationsToDelete.has(connectFromStationId)) {
+        setConnectFromStationId(null);
+      }
+    }
     if (activeLineId === lineId) setActiveLineId(null);
-    setBudgetMillions((prev) => Number((prev + refund).toFixed(1)));
-    showToast(`${line.code} removida.`);
+    setBudgetMillions((prev) =>
+      Number((prev + segmentRefund + stationRefund).toFixed(1))
+    );
+    showToast(
+      `${line.code} e ${stationsToDelete.size} estação(ões) exclusivas removidas.`
+    );
   };
 
   const handleAdjustTrains = (lineId: string, delta: number) => {
