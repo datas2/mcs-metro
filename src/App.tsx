@@ -38,7 +38,13 @@ import {
   formatCurrencyMillions,
   haversineDistanceKm,
 } from './utils/geo';
-import { estimateStationImpact, formatCompactNumber } from './utils/impact';
+import {
+  CATCHMENT_RADII,
+  estimateStationImpact,
+  formatCompactNumber,
+  formatRadiusLabel,
+  type CatchmentRadiusMeters,
+} from './utils/impact';
 import type { SimulationSnapshot } from './utils/simulation';
 
 const DEFAULT_CITY: CityPreset = {
@@ -116,14 +122,16 @@ export default function App() {
 
   // Tools & active state
   const [tool, setTool] = useState<MapTool>('station');
+  const [catchmentRadiusMeters, setCatchmentRadiusMeters] =
+    useState<CatchmentRadiusMeters>(1000);
   const [activeElevation, setActiveElevation] = useState<TrackElevation>('underground');
   const [activeLineId, setActiveLineId] = useState<string | null>(null);
   const [connectFromStationId, setConnectFromStationId] = useState<string | null>(null);
   const [selectedStationId, setSelectedStationId] = useState<string | null>(null);
   const [simSpeed, setSimSpeed] = useState<number>(1);
 
-  // Map tiles
-  const [baseMapStyle, setBaseMapStyle] = useState<BaseMapStyle>('tracestrack');
+  // Map tiles (OpenStreetMap Standard as default)
+  const [baseMapStyle, setBaseMapStyle] = useState<BaseMapStyle>('osm');
   const [tracestrackKey, setTracestrackKey] = useState<string>(
     () =>
       localStorage.getItem('mcs_metro_tracestrack_key') ??
@@ -227,9 +235,10 @@ export default function App() {
       hoverCoords.lng,
       currentCity,
       stations,
-      activeElevation
+      activeElevation,
+      catchmentRadiusMeters
     );
-  }, [tool, hoverCoords, currentCity, stations, activeElevation]);
+  }, [tool, hoverCoords, currentCity, stations, activeElevation, catchmentRadiusMeters]);
 
   const networkImpact = useMemo(() => {
     return stations.reduce(
@@ -300,7 +309,8 @@ export default function App() {
         lng,
         currentCity,
         stations,
-        activeElevation
+        activeElevation,
+        catchmentRadiusMeters
       );
 
       const nextNum = stations.length + 1;
@@ -320,7 +330,7 @@ export default function App() {
         `${newStation.name} criada (-R$ ${stationCost} mi • ${formatCompactNumber(impact.carsRemovedPerDay)} carros/dia fora das ruas)`
       );
     },
-    [budgetMillions, stations, currentCity, activeElevation, showToast]
+    [budgetMillions, stations, currentCity, activeElevation, catchmentRadiusMeters, showToast]
   );
 
   const ensureLineExistsOrOpenModal = useCallback((): TransitLine | null => {
@@ -641,6 +651,7 @@ export default function App() {
         baseMapStyle={baseMapStyle}
         tracestrackKey={tracestrackKey}
         tool={tool}
+        catchmentRadiusMeters={catchmentRadiusMeters}
         activeElevation={activeElevation}
         activeLine={activeLine}
         stations={stations}
@@ -836,15 +847,30 @@ export default function App() {
 
         {tool === 'station' && (
           <div className="panel-section">
+            <div className="panel-header-row">
+              <span className="panel-title">Raio de Análise</span>
+            </div>
+            <div className="radius-selector-row">
+              {CATCHMENT_RADII.map((r) => (
+                <button
+                  key={r.value}
+                  className={`radius-btn ${catchmentRadiusMeters === r.value ? 'active' : ''}`}
+                  onClick={() => setCatchmentRadiusMeters(r.value)}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
+
             <div className="hint-box">
-              Passe o mouse no mapa de <strong>{currentCity.name}</strong> para ver o raio de
-              5 km e clique para posicionar a estação (R$ 18,0 mi).
+              Passe o mouse no mapa de <strong>{currentCity.name}</strong> para ver o raio de{' '}
+              {formatRadiusLabel(catchmentRadiusMeters)} e clique para criar (R$ 18,0 mi).
             </div>
 
             {hoverImpact ? (
               <div className="impact-preview-card">
                 <div className="impact-card-head">
-                  <span>Prévia no Raio de 5 km</span>
+                  <span>Prévia ({formatRadiusLabel(catchmentRadiusMeters)})</span>
                   {hoverImpact.overlapPct > 35 && (
                     <span className="overlap-warn">
                       {hoverImpact.overlapPct}% sobreposição
@@ -855,7 +881,7 @@ export default function App() {
                 <div className="impact-grid">
                   <div className="impact-metric">
                     <span className="impact-label">
-                      <Users size={11} /> População (5 km)
+                      <Users size={11} /> População ({formatRadiusLabel(catchmentRadiusMeters)})
                     </span>
                     <strong className="impact-value">
                       {formatCompactNumber(hoverImpact.population5km)}

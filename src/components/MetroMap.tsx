@@ -25,6 +25,7 @@ interface MetroMapProps {
   baseMapStyle: BaseMapStyle;
   tracestrackKey: string;
   tool: MapTool;
+  catchmentRadiusMeters?: number;
   activeElevation: TrackElevation;
   activeLine: TransitLine | null;
   stations: Station[];
@@ -50,6 +51,7 @@ export function MetroMap({
   baseMapStyle,
   tracestrackKey,
   tool,
+  catchmentRadiusMeters = 1000,
   activeElevation,
   activeLine,
   stations,
@@ -82,6 +84,7 @@ export function MetroMap({
   const propsRef = useRef({
     currentCity,
     tool,
+    catchmentRadiusMeters,
     activeElevation,
     activeLine,
     stations,
@@ -99,6 +102,7 @@ export function MetroMap({
   propsRef.current = {
     currentCity,
     tool,
+    catchmentRadiusMeters,
     activeElevation,
     activeLine,
     stations,
@@ -150,7 +154,7 @@ export function MetroMap({
 
       if (!hoverCircleRef.current) {
         hoverCircleRef.current = L.circle(e.latlng, {
-          radius: 5000,
+          radius: propsRef.current.catchmentRadiusMeters,
           color: '#38bdf8',
           weight: 1.5,
           dashArray: '6, 6',
@@ -209,6 +213,13 @@ export function MetroMap({
       propsRef.current.onMapHoverLatLng?.(null);
     }
   }, [tool]);
+
+  // Update hover circle radius dynamically when user changes catchment radius
+  useEffect(() => {
+    if (hoverCircleRef.current) {
+      hoverCircleRef.current.setRadius(catchmentRadiusMeters);
+    }
+  }, [catchmentRadiusMeters]);
 
   // Render subtle urban poles (POIs) on the map
   useEffect(() => {

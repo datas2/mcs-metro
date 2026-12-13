@@ -6,23 +6,43 @@ import type {
 } from '../../shared/types';
 import { haversineDistanceKm } from './geo';
 
+export type CatchmentRadiusMeters = 100 | 500 | 1000 | 2000 | 5000;
+
+export const CATCHMENT_RADII: { value: CatchmentRadiusMeters; label: string }[] = [
+  { value: 100, label: '100m' },
+  { value: 500, label: '500m' },
+  { value: 1000, label: '1km' },
+  { value: 2000, label: '2km' },
+  { value: 5000, label: '5km' },
+];
+
+export function formatRadiusLabel(meters: number): string {
+  return meters >= 1000 ? `${meters / 1000} km` : `${meters} m`;
+}
+
 export function estimateStationImpact(
   lat: number,
   lng: number,
   city: CityPreset,
   existingStations: Station[],
-  elevation: TrackElevation = 'underground'
+  elevation: TrackElevation = 'underground',
+  radiusMeters: CatchmentRadiusMeters = 1000
 ): StationImpact {
-  // 1. Estimate population within 5 km radius using city poles + urban core falloff
+  const radiusKm = radiusMeters / 1000;
+  // Area scaling relative to 5 km reference circle, softened slightly so 100m-500m stay readable
+  const areaRatio = Math.pow(radiusKm / 5, 1.35);
+
+  // 1. Estimate population within configured radius using city poles + urban core falloff
   let polePopulation = 0;
   let poleTripAttraction = 0;
 
+  const sigma = Math.max(0.45, radiusKm * 0.72);
   for (const pole of city.poles) {
     const d = haversineDistanceKm({ lat, lng }, pole);
-    if (d <= 8.5) {
-      const weight = Math.exp(-(d * d) / (2 * 3.4 * 3.4));
-      polePopulation += pole.populationWeight * 1000 * weight;
-      poleTripAttraction += pole.dailyTripsGenerated * weight * 0.22;
+    if (d <= Math.max(1.2, radiusKm * 1.7)) {
+      const weight = Math.exp(-(d * d) / (2 * sigma * sigma));
+      polePopulation += pole.populationWeight * 1000 * weight * areaRatio;
+      poleTripAttraction += pole.dailyTripsGenerated * weight * Math.min(0.32, 0.08 + areaRatio * 0.2);
     }
   }
 
@@ -31,34 +51,34 @@ export function estimateStationImpact(
     { lat: city.center[0], lng: city.center[1] }
   );
   const urbanBackground = Math.max(
-    12000,
-    95000 * Math.exp(-(distFromCenter * distFromCenter) / (2 * 10 * 10))
+    450,
+    95000 * areaRatio * Math.exp(-(distFromCenter * distFromCenter) / (2 * 10 * 10))
   );
 
-  const population5km = Math.round(polePopulation + urbanBackground);
+  const population5km = Math.max(300, Math.round(polePopulation + urbanBackground));
 
-  // 2. Overlap with existing stations (5 km catchment radius)
+  // 2. Overlap with existing stations based on configured catchment radius (2 * radiusKm)
   let minStationDistKm = Infinity;
   for (const st of existingStations) {
     const d = haversineDistanceKm({ lat, lng }, st);
     if (d < minStationDistKm) minStationDistKm = d;
   }
 
+  const overlapDiameterKm = Math.max(0.2, radiusKm * 1.6);
   const overlapPct =
     minStationDistKm === Infinity
       ? 0
-      : Math.min(95, Math.max(0, Math.round((1 - minStationDistKm / 7.5) * 100)));
+      : Math.min(95, Math.max(0, Math.round((1 - minStationDistKm / overlapDiameterKm) * 100)));
 
   const effectiveFactor = 1 - (overlapPct * 0.65) / 100;
 
   // 3. Daily passengers & cars removed from streets
-  const rawPassengers = population5km * 0.055 + poleTripAttraction * 0.35;
-  const dailyPassengers = Math.max(1800, Math.round(rawPassengers * effectiveFactor));
+  const rawPassengers = population5km * 0.068 + poleTripAttraction * 0.35;
+  const dailyPassengers = Math.max(250, Math.round(rawPassengers * effectiveFactor));
 
   const carShare = (city.profile?.modalSplitCarPct ?? 45) / 100;
-  // Average car occupancy ~1.25; ~75% of car-switchers represent 1 avoided round-trip vehicle
   const carsRemovedPerDay = Math.max(
-    350,
+    60,
     Math.round((dailyPassengers * carShare * 0.72) / 1.25)
   );
 
