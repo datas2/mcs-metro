@@ -29,6 +29,7 @@ import {
   BUS_VEHICLE_SPECS,
   DEFAULT_TARIFF_CONFIG,
   ELEVATION_SPECS,
+  INTERCITY_TIER_SPECS,
   LINE_COLORS,
   LINE_MODE_SPECS,
   STATION_KIND_SPECS,
@@ -38,6 +39,7 @@ import {
   type CityPole,
   type CityPreset,
   type GameNetworkSave,
+  type IntercitySpeedTier,
   type LineMode,
   type Station,
   type StationKind,
@@ -204,6 +206,8 @@ export default function App() {
   const [newLineColor, setNewLineColor] = useState(LINE_COLORS[0]);
   const [newLineWagons, setNewLineWagons] = useState<number>(6);
   const [newLineBusType, setNewLineBusType] = useState<BusVehicleType>('conventional');
+  const [newLineIntercityTier, setNewLineIntercityTier] =
+    useState<IntercitySpeedTier>('high');
 
   // Station rename input
   const [renameValue, setRenameValue] = useState('');
@@ -303,8 +307,10 @@ export default function App() {
     const counts: Record<LineMode, number> = {
       metro: 0,
       vlt: 0,
+      monorail: 0,
       bus: 0,
       cable_car: 0,
+      intercity: 0,
     };
     for (const line of lines) {
       if (line.segments.length === 0) continue;
@@ -319,8 +325,10 @@ export default function App() {
     () =>
       fleetByMode.metro +
       fleetByMode.vlt +
+      fleetByMode.monorail +
       fleetByMode.bus +
-      fleetByMode.cable_car,
+      fleetByMode.cable_car +
+      fleetByMode.intercity,
     [fleetByMode]
   );
 
@@ -328,8 +336,10 @@ export default function App() {
     const map: Record<LineMode, number> = {
       metro: 0,
       vlt: 0,
+      monorail: 0,
       bus: 0,
       cable_car: 0,
+      intercity: 0,
     };
     for (const line of lines) {
       const sum = line.segments.reduce((a, s) => a + s.distanceKm, 0);
@@ -339,12 +349,19 @@ export default function App() {
   }, [lines]);
 
   const stationsBreakdown = useMemo(() => {
-    const byKind = { bus_stop: 0, standard: 0, terminal: 0 };
+    const byKind = {
+      bus_stop: 0,
+      standard: 0,
+      regional_station: 0,
+      terminal: 0,
+    };
     const byMode: Record<LineMode, Set<string>> = {
       metro: new Set(),
       vlt: new Set(),
+      monorail: new Set(),
       bus: new Set(),
       cable_car: new Set(),
+      intercity: new Set(),
     };
     for (const st of stations) {
       byKind[st.kind ?? 'standard'] += 1;
@@ -360,16 +377,39 @@ export default function App() {
       byMode: {
         metro: byMode.metro.size,
         vlt: byMode.vlt.size,
+        monorail: byMode.monorail.size,
         bus: byMode.bus.size,
         cable_car: byMode.cable_car.size,
+        intercity: byMode.intercity.size,
       },
     };
   }, [stations, lines]);
 
   const impactByMode = useMemo(() => {
-    const cars: Record<LineMode, number> = { metro: 0, vlt: 0, bus: 0, cable_car: 0 };
-    const co2Saved: Record<LineMode, number> = { metro: 0, vlt: 0, bus: 0, cable_car: 0 };
-    const co2Cost: Record<LineMode, number> = { metro: 0, vlt: 0, bus: 0, cable_car: 0 };
+    const cars: Record<LineMode, number> = {
+      metro: 0,
+      vlt: 0,
+      monorail: 0,
+      bus: 0,
+      cable_car: 0,
+      intercity: 0,
+    };
+    const co2Saved: Record<LineMode, number> = {
+      metro: 0,
+      vlt: 0,
+      monorail: 0,
+      bus: 0,
+      cable_car: 0,
+      intercity: 0,
+    };
+    const co2Cost: Record<LineMode, number> = {
+      metro: 0,
+      vlt: 0,
+      monorail: 0,
+      bus: 0,
+      cable_car: 0,
+      intercity: 0,
+    };
     const stationModes = new Map<string, LineMode[]>();
 
     for (const line of lines) {
@@ -389,7 +429,13 @@ export default function App() {
       const targetModes: LineMode[] =
         modes && modes.length > 0
           ? Array.from(new Set(modes))
-          : [st.kind === 'bus_stop' ? 'bus' : 'metro'];
+          : [
+              st.kind === 'bus_stop'
+                ? 'bus'
+                : st.kind === 'regional_station'
+                  ? 'intercity'
+                  : 'metro',
+            ];
       const share = 1 / targetModes.length;
       for (const m of targetModes) {
         cars[m] += Math.round(imp.carsRemovedPerDay * share);
@@ -401,7 +447,11 @@ export default function App() {
   }, [stations, lines, currentCity]);
 
   const effectivePreviewMode: LineMode =
-    newStationKind === 'bus_stop' ? 'bus' : previewMode;
+    newStationKind === 'bus_stop'
+      ? 'bus'
+      : newStationKind === 'regional_station'
+        ? 'intercity'
+        : previewMode;
 
   const hoverImpact = useMemo(() => {
     if (tool !== 'station' || !hoverCoords) return null;
@@ -414,10 +464,13 @@ export default function App() {
         ? 'street'
         : effectivePreviewMode === 'cable_car'
           ? 'aerial'
-          : activeElevation,
+          : effectivePreviewMode === 'monorail'
+            ? 'elevated'
+            : activeElevation,
       catchmentRadiusMeters,
       effectivePreviewMode,
-      newStationKind
+      newStationKind,
+      cities
     );
   }, [
     tool,
@@ -428,6 +481,7 @@ export default function App() {
     catchmentRadiusMeters,
     effectivePreviewMode,
     newStationKind,
+    cities,
   ]);
 
   const networkImpact = useMemo(() => {
@@ -524,7 +578,9 @@ export default function App() {
           ? 'street'
           : effectivePreviewMode === 'cable_car'
             ? 'aerial'
-            : activeElevation;
+            : effectivePreviewMode === 'monorail'
+              ? 'elevated'
+              : activeElevation;
 
       const impact = estimateStationImpact(
         lat,
@@ -534,16 +590,19 @@ export default function App() {
         elevForImpact,
         catchmentRadiusMeters,
         effectivePreviewMode,
-        newStationKind
+        newStationKind,
+        cities
       );
 
       const nextNum = stations.length + 1;
       const defaultName =
         newStationKind === 'terminal'
           ? `Terminal ${nextNum}`
-          : newStationKind === 'bus_stop'
-            ? `Ponto ${nextNum}`
-            : `Estação ${nextNum}`;
+          : newStationKind === 'regional_station'
+            ? `Est. Regional ${nextNum}`
+            : newStationKind === 'bus_stop'
+              ? `Ponto ${nextNum}`
+              : `Estação ${nextNum}`;
 
       const newStation: Station = {
         id: createId('st'),
@@ -683,6 +742,7 @@ export default function App() {
       trainsPerDirection: 1,
       wagons: newLineMode === 'bus' ? undefined : newLineWagons,
       busType: newLineMode === 'bus' ? newLineBusType : undefined,
+      intercityTier: newLineMode === 'intercity' ? newLineIntercityTier : undefined,
     };
     setLines([autoLine]);
     setActiveLineId(autoLine.id);
@@ -716,7 +776,9 @@ export default function App() {
         showToast(
           badKind === 'bus_stop'
             ? `${badStation.name} é um Ponto de Ônibus (exclusivo para Ônibus/BRT).`
-            : `${badStation.name} é uma Estação de trilhos/cabos. Use um Ponto de Ônibus ou promova a Terminal Centralizador.`
+            : badKind === 'regional_station'
+              ? `${badStation.name} é uma Estação Regional (exclusiva para Trem Regional/TAV).`
+              : `${badStation.name} não aceita ${LINE_MODE_SPECS[targetLine.mode].shortLabel}. Use o ponto compatível ou Terminal Centralizador.`
         );
         return;
       }
@@ -740,7 +802,8 @@ export default function App() {
         distanceKm,
         elevation,
         targetLine.mode,
-        poiCostFactor
+        poiCostFactor,
+        targetLine.intercityTier
       );
 
       if (budgetMillions < costMillions) {
@@ -851,7 +914,8 @@ export default function App() {
               elevation,
               catchmentRadiusMeters,
               targetLine.mode,
-              s.kind ?? 'standard'
+              s.kind ?? 'standard',
+              cities
             ),
           };
         })
@@ -927,6 +991,7 @@ export default function App() {
       trainsPerDirection: 1,
       wagons: newLineMode === 'bus' ? undefined : newLineWagons,
       busType: newLineMode === 'bus' ? newLineBusType : undefined,
+      intercityTier: newLineMode === 'intercity' ? newLineIntercityTier : undefined,
     };
     setLines((prev) => [...prev, created]);
     setActiveLineId(created.id);
@@ -1086,7 +1151,11 @@ export default function App() {
 
   const handleUpdateLineComposition = (
     lineId: string,
-    patch: { wagons?: number; busType?: BusVehicleType }
+    patch: {
+      wagons?: number;
+      busType?: BusVehicleType;
+      intercityTier?: IntercitySpeedTier;
+    }
   ) => {
     setLines((prev) =>
       prev.map((l) => (l.id === lineId ? { ...l, ...patch } : l))
@@ -1284,6 +1353,10 @@ export default function App() {
                   <strong>{stationsBreakdown.byKind.standard}</strong>
                 </div>
                 <div className="hud-popover-row">
+                  <span>Estações Regionais</span>
+                  <strong>{stationsBreakdown.byKind.regional_station}</strong>
+                </div>
+                <div className="hud-popover-row">
                   <span>Terminais Centralizadores</span>
                   <strong>{stationsBreakdown.byKind.terminal}</strong>
                 </div>
@@ -1344,12 +1417,20 @@ export default function App() {
                   <strong>{fleetByMode.vlt}</strong>
                 </div>
                 <div className="hud-popover-row">
+                  <span>Monotrilhos</span>
+                  <strong>{fleetByMode.monorail}</strong>
+                </div>
+                <div className="hud-popover-row">
                   <span>Ônibus</span>
                   <strong>{fleetByMode.bus}</strong>
                 </div>
                 <div className="hud-popover-row">
                   <span>Teleféricos</span>
                   <strong>{fleetByMode.cable_car}</strong>
+                </div>
+                <div className="hud-popover-row">
+                  <span>Trens Regionais / TAV</span>
+                  <strong>{fleetByMode.intercity}</strong>
                 </div>
               </div>
             )}
@@ -1585,10 +1666,13 @@ export default function App() {
             <div className="panel-header-row">
               <span className="panel-title">Tipo de Ponto</span>
             </div>
-            <div className="point-kind-grid">
+            <div className="point-kind-grid-4">
               <button
                 className={`mode-btn ${newStationKind === 'bus_stop' ? 'active' : ''}`}
-                onClick={() => setNewStationKind('bus_stop')}
+                onClick={() => {
+                  setNewStationKind('bus_stop');
+                  if (catchmentRadiusMeters > 5000) setCatchmentRadiusMeters(1000);
+                }}
                 title="Exclusivo para linhas de Ônibus / BRT"
               >
                 <strong>Ponto Ônibus</strong>
@@ -1596,33 +1680,53 @@ export default function App() {
               </button>
               <button
                 className={`mode-btn ${newStationKind === 'standard' ? 'active' : ''}`}
-                onClick={() => setNewStationKind('standard')}
-                title="Para Metrô, VLT e Teleférico"
+                onClick={() => {
+                  setNewStationKind('standard');
+                  if (catchmentRadiusMeters > 5000) setCatchmentRadiusMeters(1000);
+                }}
+                title="Para Metrô, VLT, Monotrilho e Teleférico"
               >
                 <strong>Estação</strong>
                 <span className="mode-cap">R$ 18 mi</span>
               </button>
               <button
+                className={`mode-btn ${newStationKind === 'regional_station' ? 'active' : ''}`}
+                onClick={() => {
+                  setNewStationKind('regional_station');
+                  setPreviewMode('intercity');
+                  setCatchmentRadiusMeters(50000);
+                }}
+                title="Para Trens Regionais e TAV entre cidades"
+              >
+                <strong>Est. Regional</strong>
+                <span className="mode-cap">R$ 55 mi</span>
+              </button>
+              <button
                 className={`mode-btn ${newStationKind === 'terminal' ? 'active' : ''}`}
                 onClick={() => setNewStationKind('terminal')}
-                title="Integra todos os modais"
+                title="Integra todos os modais (urbanos e regionais)"
               >
                 <strong>Terminal</strong>
                 <span className="mode-cap">R$ 42 mi</span>
               </button>
             </div>
 
-            {newStationKind !== 'bus_stop' && (
+            {newStationKind !== 'bus_stop' && newStationKind !== 'regional_station' && (
               <>
                 <div className="panel-header-row">
                   <span className="panel-title">Modal de Referência (Prévia)</span>
                 </div>
-                <div className="preview-mode-row">
+                <div className="preview-mode-grid">
                   {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((m) => (
                     <button
                       key={m}
                       className={`radius-btn ${effectivePreviewMode === m ? 'active' : ''}`}
-                      onClick={() => setPreviewMode(m)}
+                      onClick={() => {
+                        setPreviewMode(m);
+                        if (m === 'intercity' && catchmentRadiusMeters < 10000) {
+                          setCatchmentRadiusMeters(50000);
+                        }
+                      }}
                     >
                       {LINE_MODE_SPECS[m].shortLabel}
                     </button>
@@ -1634,7 +1738,7 @@ export default function App() {
             <div className="panel-header-row">
               <span className="panel-title">Raio de Análise</span>
             </div>
-            <div className="radius-selector-row">
+            <div className="radius-selector-grid">
               {CATCHMENT_RADII.map((r) => (
                 <button
                   key={r.value}
@@ -1908,7 +2012,11 @@ export default function App() {
                       <div>
                         <div className="line-card-name">{line.name}</div>
                         <div className="line-card-sub">
-                          {LINE_MODE_SPECS[line.mode].shortLabel} • {lineKm.toFixed(1)} km
+                          {LINE_MODE_SPECS[line.mode].shortLabel}
+                          {line.mode === 'intercity'
+                            ? ` (${INTERCITY_TIER_SPECS[line.intercityTier ?? 'high'].speedKmh} km/h)`
+                            : ''}{' '}
+                          • {lineKm.toFixed(1)} km
                         </div>
                       </div>
                     </div>
@@ -2040,10 +2148,65 @@ export default function App() {
                         <option value={2}>Cabine 15 pax</option>
                         <option value={3}>Cabine Dupla 30 pax</option>
                       </select>
+                    ) : line.mode === 'intercity' ? (
+                      <div className="intercity-comp-col" onClick={(e) => e.stopPropagation()}>
+                        <select
+                          className="comp-select"
+                          value={line.intercityTier ?? 'high'}
+                          onChange={(e) =>
+                            handleUpdateLineComposition(line.id, {
+                              intercityTier: e.target.value as IntercitySpeedTier,
+                            })
+                          }
+                        >
+                          {(Object.keys(INTERCITY_TIER_SPECS) as IntercitySpeedTier[]).map(
+                            (tk) => (
+                              <option key={tk} value={tk}>
+                                {INTERCITY_TIER_SPECS[tk].label}
+                              </option>
+                            )
+                          )}
+                        </select>
+                        <div className="wagon-stepper">
+                          <span>
+                            {line.wagons ?? 6} carros •{' '}
+                            <strong>{getVehicleCapacity(line).toLocaleString('pt-BR')}</strong>{' '}
+                            pax
+                          </span>
+                          <div className="fleet-controls">
+                            <button
+                              className="btn btn-xs btn-ghost"
+                              onClick={() =>
+                                handleUpdateLineComposition(line.id, {
+                                  wagons: Math.max(4, (line.wagons ?? 6) - 1),
+                                })
+                              }
+                            >
+                              -
+                            </button>
+                            <button
+                              className="btn btn-xs btn-ghost"
+                              onClick={() =>
+                                handleUpdateLineComposition(line.id, {
+                                  wagons: Math.min(12, (line.wagons ?? 6) + 1),
+                                })
+                              }
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      </div>
                     ) : (
                       <div className="wagon-stepper" onClick={(e) => e.stopPropagation()}>
                         <span>
-                          {line.wagons ?? (line.mode === 'metro' ? 6 : 2)} vagões •{' '}
+                          {line.wagons ??
+                            (line.mode === 'metro'
+                              ? 6
+                              : line.mode === 'monorail'
+                                ? 4
+                                : 2)}{' '}
+                          vagões •{' '}
                           <strong>{getVehicleCapacity(line).toLocaleString('pt-BR')}</strong>{' '}
                           pax
                         </span>
@@ -2053,8 +2216,13 @@ export default function App() {
                             onClick={() =>
                               handleUpdateLineComposition(line.id, {
                                 wagons: Math.max(
-                                  line.mode === 'metro' ? 2 : 1,
-                                  (line.wagons ?? (line.mode === 'metro' ? 6 : 2)) - 1
+                                  line.mode === 'vlt' ? 1 : 2,
+                                  (line.wagons ??
+                                    (line.mode === 'metro'
+                                      ? 6
+                                      : line.mode === 'monorail'
+                                        ? 4
+                                        : 2)) - 1
                                 ),
                               })
                             }
@@ -2066,8 +2234,17 @@ export default function App() {
                             onClick={() =>
                               handleUpdateLineComposition(line.id, {
                                 wagons: Math.min(
-                                  line.mode === 'metro' ? 8 : 4,
-                                  (line.wagons ?? (line.mode === 'metro' ? 6 : 2)) + 1
+                                  line.mode === 'metro'
+                                    ? 8
+                                    : line.mode === 'monorail'
+                                      ? 6
+                                      : 4,
+                                  (line.wagons ??
+                                    (line.mode === 'metro'
+                                      ? 6
+                                      : line.mode === 'monorail'
+                                        ? 4
+                                        : 2)) + 1
                                 ),
                               })
                             }
@@ -2468,31 +2645,111 @@ export default function App() {
                 </div>
               ) : (
                 <div className="fare-grid">
-                  {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((modeKey) => (
-                    <label key={modeKey} className="form-label">
-                      {LINE_MODE_SPECS[modeKey].shortLabel} (R$)
-                      <input
-                        type="number"
-                        className="text-input"
-                        min={1}
-                        max={20}
-                        step={0.1}
-                        value={tariffConfig.faresByModeBrl[modeKey]}
-                        onChange={(e) => {
-                          const val = Math.max(1, Number(e.target.value) || 1);
-                          setTariffConfig((prev) => ({
-                            ...prev,
-                            faresByModeBrl: {
-                              ...prev.faresByModeBrl,
-                              [modeKey]: val,
-                            },
-                          }));
-                        }}
-                      />
-                    </label>
-                  ))}
+                  {(Object.keys(LINE_MODE_SPECS) as LineMode[])
+                    .filter((m) => m !== 'intercity')
+                    .map((modeKey) => (
+                      <label key={modeKey} className="form-label">
+                        {LINE_MODE_SPECS[modeKey].shortLabel} (R$)
+                        <input
+                          type="number"
+                          className="text-input"
+                          min={1}
+                          max={20}
+                          step={0.1}
+                          value={tariffConfig.faresByModeBrl[modeKey]}
+                          onChange={(e) => {
+                            const val = Math.max(1, Number(e.target.value) || 1);
+                            setTariffConfig((prev) => ({
+                              ...prev,
+                              faresByModeBrl: {
+                                ...prev.faresByModeBrl,
+                                [modeKey]: val,
+                              },
+                            }));
+                          }}
+                        />
+                      </label>
+                    ))}
                 </div>
               )}
+            </div>
+
+            <div className="finance-section">
+              <div className="panel-header-row">
+                <span className="panel-title">
+                  Tarifas Intermunicipais (Base + R$/km)
+                </span>
+                <label className="toggle-inline">
+                  <input
+                    type="checkbox"
+                    checked={tariffConfig.intercityUrbanIntegration}
+                    onChange={(e) =>
+                      setTariffConfig((prev) => ({
+                        ...prev,
+                        intercityUrbanIntegration: e.target.checked,
+                      }))
+                    }
+                  />
+                  <span>Integrar com rede urbana nos Terminais</span>
+                </label>
+              </div>
+              <div className="intercity-fare-grid">
+                {(Object.keys(INTERCITY_TIER_SPECS) as IntercitySpeedTier[]).map(
+                  (tierKey) => {
+                    const spec = INTERCITY_TIER_SPECS[tierKey];
+                    const rule = tariffConfig.intercityFares[tierKey];
+                    return (
+                      <div key={tierKey} className="intercity-fare-card">
+                        <strong>{spec.label}</strong>
+                        <div className="form-row">
+                          <label className="form-label flex-1">
+                            Base (R$)
+                            <input
+                              type="number"
+                              className="text-input"
+                              min={5}
+                              max={200}
+                              step={1}
+                              value={rule.baseBrl}
+                              onChange={(e) => {
+                                const val = Math.max(1, Number(e.target.value) || 1);
+                                setTariffConfig((prev) => ({
+                                  ...prev,
+                                  intercityFares: {
+                                    ...prev.intercityFares,
+                                    [tierKey]: { ...rule, baseBrl: val },
+                                  },
+                                }));
+                              }}
+                            />
+                          </label>
+                          <label className="form-label flex-1">
+                            Por km (R$)
+                            <input
+                              type="number"
+                              className="text-input"
+                              min={0.1}
+                              max={5}
+                              step={0.05}
+                              value={rule.perKmBrl}
+                              onChange={(e) => {
+                                const val = Math.max(0.05, Number(e.target.value) || 0.1);
+                                setTariffConfig((prev) => ({
+                                  ...prev,
+                                  intercityFares: {
+                                    ...prev.intercityFares,
+                                    [tierKey]: { ...rule, perKmBrl: val },
+                                  },
+                                }));
+                              }}
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    );
+                  }
+                )}
+              </div>
             </div>
 
             <div className="finance-section">
@@ -2791,6 +3048,8 @@ export default function App() {
                           setNewLineCode(`${spec.defaultPrefix}${lines.length + 1}`);
                           setNewLineName(`${spec.shortLabel} ${lines.length + 1}`);
                           if (modeKey === 'metro') setNewLineWagons(6);
+                          else if (modeKey === 'monorail') setNewLineWagons(4);
+                          else if (modeKey === 'intercity') setNewLineWagons(6);
                           else if (modeKey === 'vlt') setNewLineWagons(2);
                           else if (modeKey === 'cable_car') setNewLineWagons(2);
                         }}
@@ -2826,12 +3085,32 @@ export default function App() {
                 </label>
               </div>
 
+              {newLineMode === 'intercity' && (
+                <label className="form-label">
+                  Categoria de Velocidade
+                  <div className="mode-toggle">
+                    {(Object.keys(INTERCITY_TIER_SPECS) as IntercitySpeedTier[]).map(
+                      (tk) => (
+                        <button
+                          key={tk}
+                          type="button"
+                          className={`mode-btn ${newLineIntercityTier === tk ? 'active' : ''}`}
+                          onClick={() => setNewLineIntercityTier(tk)}
+                        >
+                          {INTERCITY_TIER_SPECS[tk].label}
+                        </button>
+                      )
+                    )}
+                  </div>
+                </label>
+              )}
+
               <label className="form-label">
                 {newLineMode === 'bus'
                   ? 'Tipo de Ônibus'
                   : newLineMode === 'cable_car'
                     ? 'Capacidade da Cabine'
-                    : `Quantidade de Vagões (${newLineWagons} vagões • ${getVehicleCapacity({ mode: newLineMode, wagons: newLineWagons, busType: newLineBusType }).toLocaleString('pt-BR')} pax)`}
+                    : `Quantidade de Vagões (${newLineWagons} • ${getVehicleCapacity({ mode: newLineMode, wagons: newLineWagons, busType: newLineBusType, intercityTier: newLineIntercityTier }).toLocaleString('pt-BR')} pax)`}
                 {newLineMode === 'bus' ? (
                   <div className="mode-grid-4">
                     {(Object.keys(BUS_VEHICLE_SPECS) as BusVehicleType[]).map((bt) => {
@@ -2869,8 +3148,22 @@ export default function App() {
                 ) : (
                   <input
                     type="range"
-                    min={newLineMode === 'metro' ? 2 : 1}
-                    max={newLineMode === 'metro' ? 8 : 4}
+                    min={
+                      newLineMode === 'intercity'
+                        ? 4
+                        : newLineMode === 'vlt'
+                          ? 1
+                          : 2
+                    }
+                    max={
+                      newLineMode === 'intercity'
+                        ? 12
+                        : newLineMode === 'metro'
+                          ? 8
+                          : newLineMode === 'monorail'
+                            ? 6
+                            : 4
+                    }
                     step={1}
                     value={newLineWagons}
                     onChange={(e) => setNewLineWagons(Number(e.target.value))}

@@ -506,6 +506,7 @@ export function MetroMap({
       const isHub = colors.length > 1;
       const isTerminal = station.kind === 'terminal';
       const isBusStop = station.kind === 'bus_stop';
+      const isRegional = station.kind === 'regional_station';
       const isOrigin = station.id === connectFromStationId;
       const isSelected = station.id === selectedStationId;
 
@@ -513,7 +514,7 @@ export function MetroMap({
         ? '#f59e0b'
         : isSelected
           ? '#38bdf8'
-          : colors[0] ?? (isBusStop ? '#64748b' : '#334155');
+          : colors[0] ?? (isBusStop ? '#64748b' : isRegional ? '#a855f7' : '#334155');
 
       const modesTag =
         modes.length > 0
@@ -523,8 +524,8 @@ export function MetroMap({
           : '';
 
       const iconHtml = `
-        <div class="station-pin ${isHub ? 'is-hub' : ''} ${isTerminal ? 'is-terminal' : ''} ${isBusStop ? 'is-bus-stop' : ''} ${isOrigin ? 'is-origin' : ''} ${isSelected ? 'is-selected' : ''}" style="--ring-color: ${ringColor}">
-          <span class="station-dot">${isTerminal ? 'T' : isBusStop ? 'B' : ''}</span>
+        <div class="station-pin ${isHub ? 'is-hub' : ''} ${isTerminal ? 'is-terminal' : ''} ${isBusStop ? 'is-bus-stop' : ''} ${isRegional ? 'is-regional-station' : ''} ${isOrigin ? 'is-origin' : ''} ${isSelected ? 'is-selected' : ''}" style="--ring-color: ${ringColor}">
+          <span class="station-dot">${isTerminal ? 'T' : isBusStop ? 'B' : isRegional ? 'R' : ''}</span>
           <span class="station-queue-badge" style="display:none">0</span>
           <span class="station-label">${isTerminal ? '⇄ ' : ''}${station.name}${modesTag ? ` · ${modesTag}` : ''}</span>
         </div>
@@ -552,7 +553,13 @@ export function MetroMap({
           const dist = haversineDistanceKm(connectOrigin, station);
           const mode = propsRef.current.activeLine?.mode ?? 'metro';
           const costFactor = getSegmentPoiCostFactor(connectOrigin, station, activeElevation);
-          const cost = calculateSegmentCostMillions(dist, activeElevation, mode, costFactor);
+          const cost = calculateSegmentCostMillions(
+            dist,
+            activeElevation,
+            mode,
+            costFactor,
+            propsRef.current.activeLine?.intercityTier
+          );
           const elevSpec = ELEVATION_SPECS[activeElevation];
 
           const preview = L.polyline(

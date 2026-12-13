@@ -1,6 +1,8 @@
 import {
   ELEVATION_SPECS,
+  INTERCITY_TIER_SPECS,
   LINE_MODE_SPECS,
+  type IntercitySpeedTier,
   type LineMode,
   type TrackElevation,
 } from '../../shared/types';
@@ -31,10 +33,15 @@ export function calculateSegmentCostMillions(
   distanceKm: number,
   elevation: TrackElevation,
   mode: LineMode,
-  complexityFactor = 1.0
+  complexityFactor = 1.0,
+  intercityTier?: IntercitySpeedTier
 ): number {
   const basePerKm = ELEVATION_SPECS[elevation].costPerKmMillions;
-  const modeMultiplier = LINE_MODE_SPECS[mode].costMultiplier;
+  const modeMultiplier =
+    mode === 'intercity'
+      ? LINE_MODE_SPECS[mode].costMultiplier *
+        INTERCITY_TIER_SPECS[intercityTier ?? 'high'].costMultiplier
+      : LINE_MODE_SPECS[mode].costMultiplier;
   const fixedStationTieIn =
     elevation === 'underground'
       ? 25
@@ -42,7 +49,9 @@ export function calculateSegmentCostMillions(
         ? 2
         : mode === 'cable_car'
           ? 5
-          : 8;
+          : mode === 'intercity'
+            ? 18
+            : 8;
   return Number(
     ((distanceKm * basePerKm * modeMultiplier + fixedStationTieIn) * complexityFactor).toFixed(1)
   );

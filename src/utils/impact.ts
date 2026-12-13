@@ -8,7 +8,15 @@ import type {
 } from '../../shared/types';
 import { haversineDistanceKm } from './geo';
 
-export type CatchmentRadiusMeters = 100 | 500 | 1000 | 2000 | 5000;
+export type CatchmentRadiusMeters =
+  | 100
+  | 500
+  | 1000
+  | 2000
+  | 5000
+  | 10000
+  | 50000
+  | 100000;
 
 export const CATCHMENT_RADII: { value: CatchmentRadiusMeters; label: string }[] = [
   { value: 100, label: '100m' },
@@ -16,6 +24,9 @@ export const CATCHMENT_RADII: { value: CatchmentRadiusMeters; label: string }[] 
   { value: 1000, label: '1km' },
   { value: 2000, label: '2km' },
   { value: 5000, label: '5km' },
+  { value: 10000, label: '10km' },
+  { value: 50000, label: '50km' },
+  { value: 100000, label: '100km' },
 ];
 
 export function formatRadiusLabel(meters: number): string {
@@ -24,23 +35,29 @@ export function formatRadiusLabel(meters: number): string {
 
 const MODE_RIDERSHIP_MULT: Record<LineMode, number> = {
   metro: 1.0,
+  monorail: 0.88,
   vlt: 0.78,
   bus: 0.56,
   cable_car: 0.46,
+  intercity: 1.15,
 };
 
 const MODE_CAR_REPLACEMENT_MULT: Record<LineMode, number> = {
   metro: 1.12,
+  monorail: 1.05,
   vlt: 0.96,
   cable_car: 0.78,
   bus: 0.66,
+  intercity: 1.35,
 };
 
 const MODE_TIME_BONUS_MIN: Record<LineMode, number> = {
   metro: 6,
+  monorail: 4,
   cable_car: 3,
   vlt: 1,
   bus: -3,
+  intercity: 28,
 };
 
 export function estimateStationImpact(
@@ -51,23 +68,33 @@ export function estimateStationImpact(
   elevation: TrackElevation = 'underground',
   radiusMeters: CatchmentRadiusMeters = 1000,
   mode: LineMode = 'metro',
-  stationKind: StationKind = 'standard'
+  stationKind: StationKind = 'standard',
+  allCities: CityPreset[] = []
 ): StationImpact {
   const radiusKm = radiusMeters / 1000;
-  const areaRatio = Math.pow(radiusKm / 5, 1.35);
+  // Softened scaling so 100m..5km urban and 10km..100km regional both stay realistic
+  const areaRatio =
+    radiusKm <= 5
+      ? Math.pow(radiusKm / 5, 1.35)
+      : 1 + Math.pow((radiusKm - 5) / 25, 0.78) * 1.65;
 
-  // 1. Estimate population within configured radius using city poles + urban core falloff
+  // Gather poles from current city + neighboring cities when using regional radii (>= 10 km)
+  const polesPool =
+    radiusKm >= 10 && allCities.length > 0
+      ? allCities.flatMap((c) => c.poles)
+      : city.poles;
+
   let polePopulation = 0;
   let poleTripAttraction = 0;
 
   const sigma = Math.max(0.45, radiusKm * 0.72);
-  for (const pole of city.poles) {
+  for (const pole of polesPool) {
     const d = haversineDistanceKm({ lat, lng }, pole);
-    if (d <= Math.max(1.2, radiusKm * 1.7)) {
+    if (d <= Math.max(1.2, radiusKm * 1.45)) {
       const weight = Math.exp(-(d * d) / (2 * sigma * sigma));
-      polePopulation += pole.populationWeight * 1000 * weight * areaRatio;
+      polePopulation += pole.populationWeight * 1000 * weight * Math.min(2.8, areaRatio);
       poleTripAttraction +=
-        pole.dailyTripsGenerated * weight * Math.min(0.32, 0.08 + areaRatio * 0.2);
+        pole.dailyTripsGenerated * weight * Math.min(0.42, 0.08 + areaRatio * 0.16);
     }
   }
 
@@ -77,7 +104,7 @@ export function estimateStationImpact(
   );
   const urbanBackground = Math.max(
     450,
-    95000 * areaRatio * Math.exp(-(distFromCenter * distFromCenter) / (2 * 10 * 10))
+    95000 * Math.min(2.6, areaRatio) * Math.exp(-(distFromCenter * distFromCenter) / (2 * Math.max(10, radiusKm) * Math.max(10, radiusKm)))
   );
 
   const population5km = Math.max(300, Math.round(polePopulation + urbanBackground));
@@ -102,9 +129,15 @@ export function estimateStationImpact(
 
   // 3. Daily passengers & cars removed from streets (adjusted by mode & station kind)
   const kindMult =
-    stationKind === 'terminal' ? 1.22 : stationKind === 'bus_stop' ? 0.75 : 1.0;
+    stationKind === 'terminal'
+      ? 1.25
+      : stationKind === 'regional_station'
+        ? 1.18
+        : stationKind === 'bus_stop'
+          ? 0.75
+          : 1.0;
   const rawPassengers =
-    (population5km * 0.068 + poleTripAttraction * 0.35) *
+    (population5km * 0.058 + poleTripAttraction * 0.35) *
     MODE_RIDERSHIP_MULT[mode] *
     kindMult;
   const dailyPassengers = Math.max(140, Math.round(rawPassengers * effectiveFactor));
@@ -122,31 +155,35 @@ export function estimateStationImpact(
   let constructionCo2Tons: number;
   if (stationKind === 'bus_stop') {
     constructionCo2Tons = 45;
+  } else if (stationKind === 'regional_station' || mode === 'intercity') {
+    constructionCo2Tons = elevation === 'underground' ? 6200 : 4100;
   } else {
     const baseByModeAndElev =
       mode === 'cable_car'
         ? 540
         : mode === 'bus'
           ? 240
-          : mode === 'vlt'
-            ? elevation === 'underground'
-              ? 2400
-              : elevation === 'elevated'
-                ? 1550
-                : 680
-            : elevation === 'underground'
-              ? 3800
-              : elevation === 'elevated'
-                ? 2350
-                : 1450;
+          : mode === 'monorail'
+            ? 1480
+            : mode === 'vlt'
+              ? elevation === 'underground'
+                ? 2400
+                : elevation === 'elevated'
+                  ? 1550
+                  : 680
+              : elevation === 'underground'
+                ? 3800
+                : elevation === 'elevated'
+                  ? 2350
+                  : 1450;
 
     constructionCo2Tons = Math.round(
       baseByModeAndElev * (stationKind === 'terminal' ? 1.55 : 1.0)
     );
   }
 
-  // ~0.80 tCO2/car/yr avoided; buses have a small operational fuel offset
-  const co2PerCarYear = mode === 'bus' ? 0.64 : 0.82;
+  // Regional rail avoids long highway trips & regional flights (~2.2 tCO2/car-equiv/yr)
+  const co2PerCarYear = mode === 'intercity' ? 2.15 : mode === 'bus' ? 0.64 : 0.82;
   const annualCo2SavedTons = Math.max(
     30,
     Math.round(carsRemovedPerDay * co2PerCarYear)
@@ -159,11 +196,11 @@ export function estimateStationImpact(
 
   // 5. Average time saved vs car (minutes per trip)
   const congestionBonus = Math.round(
-    carShare * 12 + Math.min(8, poleTripAttraction / 18000)
+    carShare * 12 + Math.min(10, poleTripAttraction / 18000)
   );
   const avgTimeSavedMin = Math.max(
     3,
-    Math.min(28, 6 + congestionBonus + MODE_TIME_BONUS_MIN[mode])
+    Math.min(75, 6 + congestionBonus + MODE_TIME_BONUS_MIN[mode])
   );
 
   return {

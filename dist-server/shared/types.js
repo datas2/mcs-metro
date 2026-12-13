@@ -1,3 +1,32 @@
+export const INTERCITY_TIER_SPECS = {
+    medium: {
+        id: 'medium',
+        label: 'Média Vel. (160 km/h)',
+        speedKmh: 160,
+        costMultiplier: 0.9,
+        operatingCostMultiplier: 0.9,
+        defaultBaseFareBrl: 15,
+        defaultPerKmBrl: 0.45,
+    },
+    high: {
+        id: 'high',
+        label: 'Alta Vel. (300 km/h)',
+        speedKmh: 300,
+        costMultiplier: 1.35,
+        operatingCostMultiplier: 1.3,
+        defaultBaseFareBrl: 35,
+        defaultPerKmBrl: 0.85,
+    },
+    ultra: {
+        id: 'ultra',
+        label: 'Altíssima Vel. (450 km/h)',
+        speedKmh: 450,
+        costMultiplier: 1.85,
+        operatingCostMultiplier: 1.75,
+        defaultBaseFareBrl: 55,
+        defaultPerKmBrl: 1.2,
+    },
+};
 export const STATION_KIND_SPECS = {
     bus_stop: {
         id: 'bus_stop',
@@ -11,14 +40,21 @@ export const STATION_KIND_SPECS = {
         label: 'Estação',
         costMillions: 18,
         refundMillions: 12,
-        allowedModes: ['metro', 'vlt', 'cable_car'],
+        allowedModes: ['metro', 'vlt', 'monorail', 'cable_car'],
+    },
+    regional_station: {
+        id: 'regional_station',
+        label: 'Estação Regional',
+        costMillions: 55,
+        refundMillions: 36,
+        allowedModes: ['intercity'],
     },
     terminal: {
         id: 'terminal',
         label: 'Terminal Centralizador',
         costMillions: 42,
         refundMillions: 28,
-        allowedModes: ['metro', 'vlt', 'bus', 'cable_car'],
+        allowedModes: ['metro', 'vlt', 'monorail', 'bus', 'cable_car', 'intercity'],
     },
 };
 export const BUS_VEHICLE_SPECS = {
@@ -56,6 +92,14 @@ export function getVehicleCapacity(line) {
         const w = Math.max(1, Math.min(4, line.wagons ?? 2));
         return w * 140; // 140..560 pax
     }
+    if (line.mode === 'monorail') {
+        const w = Math.max(2, Math.min(6, line.wagons ?? 4));
+        return w * 160; // 320..960 pax
+    }
+    if (line.mode === 'intercity') {
+        const w = Math.max(4, Math.min(12, line.wagons ?? 6));
+        return w * 150; // 600..1800 pax
+    }
     if (line.mode === 'bus') {
         const b = line.busType ?? 'conventional';
         return BUS_VEHICLE_SPECS[b].capacity;
@@ -74,6 +118,15 @@ export function getVehicleOperatingCostMillions(line) {
         const w = Math.max(1, Math.min(4, line.wagons ?? 2));
         return Number((base * (0.6 + (w / 2) * 0.4)).toFixed(2));
     }
+    if (line.mode === 'monorail') {
+        const w = Math.max(2, Math.min(6, line.wagons ?? 4));
+        return Number((base * (0.55 + (w / 4) * 0.45)).toFixed(2));
+    }
+    if (line.mode === 'intercity') {
+        const w = Math.max(4, Math.min(12, line.wagons ?? 6));
+        const tier = INTERCITY_TIER_SPECS[line.intercityTier ?? 'high'];
+        return Number((base * tier.operatingCostMultiplier * (0.5 + (w / 6) * 0.5)).toFixed(2));
+    }
     if (line.mode === 'bus') {
         const b = line.busType ?? 'conventional';
         return Number((base * BUS_VEHICLE_SPECS[b].operatingCostMultiplier).toFixed(2));
@@ -90,8 +143,11 @@ export function getMaxFleetPerDirection(line) {
     if (line.mode === 'bus') {
         return Math.max(8, Math.min(60, Math.round(5 + lineKm * 3.5 + stationCount * 2)));
     }
-    if (line.mode === 'vlt') {
+    if (line.mode === 'vlt' || line.mode === 'monorail') {
         return Math.max(6, Math.min(40, Math.round(4 + lineKm * 2.5 + stationCount * 1.5)));
+    }
+    if (line.mode === 'intercity') {
+        return Math.max(4, Math.min(30, Math.round(2 + lineKm * 0.35 + stationCount)));
     }
     // metro
     return Math.max(6, Math.min(35, Math.round(3 + lineKm * 2.0 + stationCount * 1.4)));
@@ -102,9 +158,17 @@ export const DEFAULT_TARIFF_CONFIG = {
     faresByModeBrl: {
         metro: 5.2,
         vlt: 4.8,
+        monorail: 5.0,
         bus: 4.4,
         cable_car: 3.8,
+        intercity: 25.0,
     },
+    intercityFares: {
+        medium: { baseBrl: 15, perKmBrl: 0.45 },
+        high: { baseBrl: 35, perKmBrl: 0.85 },
+        ultra: { baseBrl: 55, perKmBrl: 1.2 },
+    },
+    intercityUrbanIntegration: true,
     integrationEnabled: true,
     integrationWindowMinutes: 120,
     maxFreeIntegrations: 2,
@@ -132,6 +196,17 @@ export const LINE_MODE_SPECS = {
         allowedElevations: ['street', 'elevated', 'underground'],
         description: 'Trilhos urbanos ágeis integrados à cidade.',
     },
+    monorail: {
+        id: 'monorail',
+        label: 'Monotrilho',
+        shortLabel: 'Monotrilho',
+        defaultPrefix: 'M',
+        trainCapacity: 640,
+        costMultiplier: 0.74,
+        operatingCostPerVehicleMillions: 0.82,
+        allowedElevations: ['elevated'],
+        description: 'Viga elevada esbelta, rápida implantação e zero conflito viário.',
+    },
     bus: {
         id: 'bus',
         label: 'Ônibus / BRT',
@@ -153,6 +228,17 @@ export const LINE_MODE_SPECS = {
         operatingCostPerVehicleMillions: 0.35,
         allowedElevations: ['aerial'],
         description: 'Cabo aéreo ideal para morros, rios e vãos sem trânsito.',
+    },
+    intercity: {
+        id: 'intercity',
+        label: 'Trem Regional / TAV',
+        shortLabel: 'Regional/TAV',
+        defaultPrefix: 'R',
+        trainCapacity: 900,
+        costMultiplier: 1.15,
+        operatingCostPerVehicleMillions: 2.1,
+        allowedElevations: ['elevated', 'underground', 'street'],
+        description: 'Trens de média, alta ou altíssima velocidade conectando cidades.',
     },
 };
 export const ELEVATION_SPECS = {

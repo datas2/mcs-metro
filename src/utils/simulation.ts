@@ -1,6 +1,7 @@
 import {
   DEFAULT_TARIFF_CONFIG,
   ELEVATION_SPECS,
+  INTERCITY_TIER_SPECS,
   getVehicleCapacity,
   getVehicleOperatingCostMillions,
   type CityPreset,
@@ -130,14 +131,18 @@ export function computeSimulationSnapshot(
   const revenueByModeMillions: Record<LineMode, number> = {
     metro: 0,
     vlt: 0,
+    monorail: 0,
     bus: 0,
     cable_car: 0,
+    intercity: 0,
   };
   const operatingCostByModeMillions: Record<LineMode, number> = {
     metro: 0,
     vlt: 0,
+    monorail: 0,
     bus: 0,
     cable_car: 0,
+    intercity: 0,
   };
 
   // Integration demand factor based on free transfer rules
@@ -177,7 +182,12 @@ export function computeSimulationSnapshot(
       const to = stationsById.get(seg.toStationId);
       if (!from || !to) continue;
 
-      const speedKmh = ELEVATION_SPECS[seg.elevation].maxSpeedKmh;
+      const speedKmh =
+        line.mode === 'intercity'
+          ? INTERCITY_TIER_SPECS[line.intercityTier ?? 'high'].speedKmh
+          : line.mode === 'monorail'
+            ? 75
+            : ELEVATION_SPECS[seg.elevation].maxSpeedKmh;
       const effectiveKmPerSec = (speedKmh / 3600) * 14;
       const travelTimeSec = Math.max(2.2, seg.distanceKm / effectiveKmPerSec);
       const dwellTimeSec = line.mode === 'metro' ? 1.4 : line.mode === 'bus' ? 0.9 : 1.1;
@@ -259,32 +269,62 @@ export function computeSimulationSnapshot(
       totalStationDemand += (imp.dailyPassengers * timeMult + poiExtra) * stationMult;
     }
 
-    const lineFareBrl =
-      tariffConfig.pricingMode === 'unified'
-        ? tariffConfig.unifiedFareBrl
-        : tariffConfig.faresByModeBrl[line.mode];
+    const lineKm = line.segments.reduce((acc, s) => acc + s.distanceKm, 0);
+    let lineFareBrl = 5.0;
+    let fareElasticity = 1.0;
 
-    // Fare elasticity around R$ 5.00 baseline
-    const fareElasticity = Math.max(
-      0.55,
-      Math.min(1.3, 1 - (lineFareBrl - 5.0) * 0.065)
-    );
+    if (line.mode === 'intercity') {
+      const tier = line.intercityTier ?? 'high';
+      const tierSpec = INTERCITY_TIER_SPECS[tier];
+      const rule =
+        tariffConfig.intercityFares?.[tier] ?? {
+          baseBrl: tierSpec.defaultBaseFareBrl,
+          perKmBrl: tierSpec.defaultPerKmBrl,
+        };
+      const avgTripKm = Math.max(5, lineKm * 0.65);
+      lineFareBrl = rule.baseBrl + avgTripKm * rule.perKmBrl;
+      const baselineFare =
+        tierSpec.defaultBaseFareBrl + avgTripKm * tierSpec.defaultPerKmBrl;
+      fareElasticity = Math.max(
+        0.55,
+        Math.min(1.3, 1 - ((lineFareBrl - baselineFare) / Math.max(10, baselineFare)) * 0.45)
+      );
+    } else {
+      lineFareBrl =
+        tariffConfig.pricingMode === 'unified'
+          ? tariffConfig.unifiedFareBrl
+          : tariffConfig.faresByModeBrl[line.mode];
+      fareElasticity = Math.max(
+        0.55,
+        Math.min(1.3, 1 - (lineFareBrl - 5.0) * 0.065)
+      );
+    }
 
     const networkBonus = Math.min(1.5, 0.55 + uniqueStationIds.length * 0.11);
     const modeDemandFactor =
       line.mode === 'metro'
         ? 1.0
-        : line.mode === 'vlt'
-          ? 0.78
-          : line.mode === 'bus'
-            ? 0.55
-            : 0.45;
+        : line.mode === 'intercity'
+          ? 1.15
+          : line.mode === 'monorail'
+            ? 0.88
+            : line.mode === 'vlt'
+              ? 0.78
+              : line.mode === 'bus'
+                ? 0.55
+                : 0.45;
+    const intercityIntFactor =
+      line.mode === 'intercity' && tariffConfig.intercityUrbanIntegration && multimodalBonusPct > 0
+        ? 1.12
+        : 1.0;
+
     const dailyRiders = Math.round(
       totalStationDemand *
         networkBonus *
         modeDemandFactor *
         fareElasticity *
-        (multimodalBonusPct > 0 ? integrationDemandFactor : 1)
+        (multimodalBonusPct > 0 ? integrationDemandFactor : 1) *
+        intercityIntFactor
     );
     totalDailyRiders += dailyRiders;
 
