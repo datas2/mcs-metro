@@ -78,9 +78,10 @@ const DEFAULT_CITY: CityPreset = {
   center: [-22.9056, -47.0608],
   zoom: 13,
   population: '1,14M hab.',
+  populationCount: 1_140_000,
   description:
     'Polo tecnológico e universitário. Ideal para conectar Centro, Barão Geraldo, Taquaral e Viracopos.',
-  initialBudgetMillions: 2800,
+  initialBudgetMillions: 1368,
   profile: {
     carsFleet: '~690 mil automóveis',
     modalSplitCarPct: 54,
@@ -222,6 +223,7 @@ export default function App() {
       displayName: string;
       lat: number;
       lng: number;
+      populationCount?: number;
     }>
   >([]);
   const [isSearchingCity, setIsSearchingCity] = useState(false);
@@ -738,6 +740,7 @@ export default function App() {
     state: string;
     lat: number;
     lng: number;
+    populationCount?: number;
   }) => {
     setIsBuildingCustomCity(true);
     try {

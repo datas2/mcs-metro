@@ -127,6 +127,13 @@ export interface CityProfile {
   mobilityChallenges: string[];
 }
 
+export const TRANSPORT_INVESTMENT_PER_CAPITA_BRL = 1200;
+
+export function calculateCityBudgetMillions(populationCount: number): number {
+  const safePop = Math.max(50_000, populationCount);
+  return Math.round((safePop * TRANSPORT_INVESTMENT_PER_CAPITA_BRL) / 1_000_000);
+}
+
 export interface CityPreset {
   id: string;
   name: string;
@@ -134,6 +141,7 @@ export interface CityPreset {
   center: [number, number];
   zoom: number;
   population: string;
+  populationCount?: number;
   description: string;
   initialBudgetMillions: number;
   profile: CityProfile;

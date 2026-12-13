@@ -1,4 +1,4 @@
-import type { CityPreset } from '../shared/types.js';
+import { calculateCityBudgetMillions, type CityPreset } from '../shared/types.js';
 
 export const CITY_PRESETS: CityPreset[] = [
   {
@@ -8,9 +8,10 @@ export const CITY_PRESETS: CityPreset[] = [
     center: [-22.9056, -47.0608],
     zoom: 13,
     population: '1,14M hab.',
+    populationCount: 1_140_000,
     description:
       'Polo tecnológico e universitário. Ideal para conectar Centro, Barão Geraldo, Taquaral e Viracopos.',
-    initialBudgetMillions: 2800,
+    initialBudgetMillions: calculateCityBudgetMillions(1_140_000),
     profile: {
       carsFleet: '~690 mil automóveis',
       modalSplitCarPct: 54,
@@ -92,9 +93,10 @@ export const CITY_PRESETS: CityPreset[] = [
     center: [-25.4284, -49.2733],
     zoom: 13,
     population: '1,77M hab.',
+    populationCount: 1_770_000,
     description:
       'Referência em mobilidade urbana. Expanda os eixos estruturais com Metrô e VLT.',
-    initialBudgetMillions: 3200,
+    initialBudgetMillions: calculateCityBudgetMillions(1_770_000),
     profile: {
       carsFleet: '~1,05M automóveis',
       modalSplitCarPct: 49,
@@ -176,9 +178,10 @@ export const CITY_PRESETS: CityPreset[] = [
     center: [-23.5505, -46.6333],
     zoom: 12,
     population: '11,45M hab.',
+    populationCount: 11_450_000,
     description:
       'Metrópole de alta demanda. Construa grandes anéis subterrâneos e ramais expressos.',
-    initialBudgetMillions: 5500,
+    initialBudgetMillions: calculateCityBudgetMillions(11_450_000),
     profile: {
       carsFleet: '~6,2M automóveis',
       modalSplitCarPct: 31,
@@ -260,9 +263,10 @@ export const CITY_PRESETS: CityPreset[] = [
     center: [-19.9167, -43.9345],
     zoom: 13,
     population: '2,31M hab.',
+    populationCount: 2_310_000,
     description:
       'Relevo acidentado entre serras. Combine trechos subterrâneos e elevados.',
-    initialBudgetMillions: 3400,
+    initialBudgetMillions: calculateCityBudgetMillions(2_310_000),
     profile: {
       carsFleet: '~1,4M automóveis',
       modalSplitCarPct: 44,
@@ -334,9 +338,10 @@ export const CITY_PRESETS: CityPreset[] = [
     center: [-22.9068, -43.1729],
     zoom: 12,
     population: '6,21M hab.',
+    populationCount: 6_210_000,
     description:
       'Geografia desafiadora entre mar e montanha, com grande potencial para VLT e Metrô.',
-    initialBudgetMillions: 4500,
+    initialBudgetMillions: calculateCityBudgetMillions(6_210_000),
     profile: {
       carsFleet: '~2,3M automóveis',
       modalSplitCarPct: 33,
@@ -408,9 +413,10 @@ export const CITY_PRESETS: CityPreset[] = [
     center: [-30.0346, -51.2177],
     zoom: 13,
     population: '1,33M hab.',
+    populationCount: 1_330_000,
     description:
       'Orla do Guaíba e eixos radiais perfeitos para linhas em superfície e elevadas.',
-    initialBudgetMillions: 2900,
+    initialBudgetMillions: calculateCityBudgetMillions(1_330_000),
     profile: {
       carsFleet: '~810 mil automóveis',
       modalSplitCarPct: 46,

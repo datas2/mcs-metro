@@ -5,7 +5,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CITY_PRESETS } from './cities.js';
 import { fetchStationPoiSummary } from './poiService.js';
-import type { CityPole, CityPreset, GameNetworkSave } from '../shared/types.js';
+import {
+  calculateCityBudgetMillions,
+  type CityPole,
+  type CityPreset,
+  type GameNetworkSave,
+} from '../shared/types.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -56,7 +61,7 @@ app.get('/api/cities/search', async (req, res) => {
   }
 
   try {
-    const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&q=${encodeURIComponent(q)}`;
+    const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&extratags=1&limit=6&q=${encodeURIComponent(q)}`;
     const response = await fetch(url, {
       headers: {
         'User-Agent': 'mcs-metro/1.0 (urban transit simulator)',
@@ -76,6 +81,9 @@ app.get('/api/cities/search', async (req, res) => {
       lon: string;
       display_name: string;
       name?: string;
+      extratags?: {
+        population?: string;
+      };
       address?: {
         city?: string;
         town?: string;
@@ -93,6 +101,9 @@ app.get('/api/cities/search', async (req, res) => {
         item.name ||
         item.display_name.split(',')[0].trim();
       const state = item.address?.state || item.address?.country || 'Custom';
+      const parsedPop = Number(
+        String(item.extratags?.population ?? '').replace(/[^\d]/g, '')
+      );
       return {
         id: `osm-${item.place_id}`,
         name: cityName,
@@ -100,6 +111,7 @@ app.get('/api/cities/search', async (req, res) => {
         displayName: item.display_name,
         lat: Number(item.lat),
         lng: Number(item.lon),
+        populationCount: parsedPop > 1000 ? parsedPop : undefined,
       };
     });
 
@@ -116,6 +128,7 @@ app.post('/api/cities/custom', async (req, res) => {
     state?: string;
     lat?: number;
     lng?: number;
+    populationCount?: number;
   };
 
   if (!body?.name || typeof body.lat !== 'number' || typeof body.lng !== 'number') {
@@ -218,15 +231,22 @@ app.post('/api/cities/custom', async (req, res) => {
     // Fallback gracefully if Overpass times out
   }
 
+  const popCount = body.populationCount ?? 450_000;
+  const popFormatted =
+    popCount >= 1_000_000
+      ? `${(popCount / 1_000_000).toFixed(2).replace('.', ',')}M hab.`
+      : `${Math.round(popCount / 1000)} mil hab.`;
+
   const preset: CityPreset = {
     id: `custom-${sanitizeId(name.toLowerCase())}-${Date.now().toString(36)}`,
     name,
     state,
     center: [lat, lng],
     zoom: 13,
-    population: 'Cidade Customizada (OSM)',
+    population: popFormatted,
+    populationCount: popCount,
     description: `Mapa personalizado de ${name} gerado a partir do OpenStreetMap.`,
-    initialBudgetMillions: 3000,
+    initialBudgetMillions: calculateCityBudgetMillions(popCount),
     profile: {
       carsFleet: 'Estimativa urbana dinâmica',
       modalSplitCarPct: 48,

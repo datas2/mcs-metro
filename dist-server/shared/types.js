@@ -74,6 +74,11 @@ export const STATION_KIND_SPECS = {
         ],
     },
 };
+export const TRANSPORT_INVESTMENT_PER_CAPITA_BRL = 1200;
+export function calculateCityBudgetMillions(populationCount) {
+    const safePop = Math.max(50_000, populationCount);
+    return Math.round((safePop * TRANSPORT_INVESTMENT_PER_CAPITA_BRL) / 1_000_000);
+}
 export const BUS_VEHICLE_SPECS = {
     micro: {
         id: 'micro',
