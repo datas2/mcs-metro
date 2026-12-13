@@ -1019,7 +1019,7 @@ export default function App() {
     const setupCost = spec.implementationCostMillions;
     if (budgetMillions < setupCost) {
       showToast(
-        `Orçamento insuficiente para implementar ${spec.shortLabel} (R$ ${setupCost} mi).`
+        `Orçamento insuficiente para implementar ${spec.shortLabel} (${formatCurrencyMillions(setupCost)}).`
       );
       return;
     }
@@ -1040,7 +1040,7 @@ export default function App() {
       intercityTier: newLineMode === 'intercity' ? newLineIntercityTier : undefined,
     };
     setLines((prev) => [...prev, created]);
-    setBudgetMillions((prev) => Number((prev - setupCost).toFixed(1)));
+    setBudgetMillions((prev) => Number((prev - setupCost).toFixed(2)));
     setActiveLineId(created.id);
     setActiveElevation(spec.allowedElevations[0]);
     setShowNewLineModal(false);
@@ -1051,7 +1051,7 @@ export default function App() {
     setNewLineCode(`${spec.defaultPrefix}${nextIdx + 1}`);
     setNewLineColor(LINE_COLORS[nextIdx % LINE_COLORS.length]);
     showToast(
-      `${created.code} (${spec.shortLabel}) criada (-R$ ${setupCost} mi implantação)!`
+      `${created.code} (${spec.shortLabel}) criada (-${formatCurrencyMillions(setupCost)} implantação)!`
     );
   };
 
@@ -3155,7 +3155,8 @@ export default function App() {
                       >
                         <strong>{spec.shortLabel}</strong>
                         <span className="mode-cap">
-                          {spec.trainCapacity} pax • Impl: R$ {spec.implementationCostMillions} mi
+                          {spec.trainCapacity} pax • Impl:{' '}
+                          {formatCurrencyMillions(spec.implementationCostMillions)}
                         </span>
                       </button>
                     );
@@ -3355,8 +3356,8 @@ export default function App() {
                 </button>
                 <button type="submit" className="btn btn-primary">
                   {newLineMode === 'bus'
-                    ? `Criar Linha (-R$ ${LINE_MODE_SPECS[newLineMode].implementationCostMillions} mi)`
-                    : `Criar Linha Bi-direcional (-R$ ${LINE_MODE_SPECS[newLineMode].implementationCostMillions} mi)`}
+                    ? `Criar Linha (-${formatCurrencyMillions(LINE_MODE_SPECS[newLineMode].implementationCostMillions)})`
+                    : `Criar Linha Bi-direcional (-${formatCurrencyMillions(LINE_MODE_SPECS[newLineMode].implementationCostMillions)})`}
                 </button>
               </div>
             </form>

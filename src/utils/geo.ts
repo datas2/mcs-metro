@@ -44,18 +44,22 @@ export function calculateSegmentCostMillions(
       : LINE_MODE_SPECS[mode].costMultiplier;
   const fixedStationTieIn =
     elevation === 'underground'
-      ? 25
-      : mode === 'bus' || mode === 'trolleybus'
-        ? 3
-        : mode === 'brt' || mode === 'ferry'
-          ? 6
-          : mode === 'cable_car'
-            ? 5
-            : mode === 'intercity'
-              ? 18
-              : 8;
+      ? 20
+      : mode === 'bus'
+        ? 0.05
+        : mode === 'trolleybus'
+          ? 0.4
+          : mode === 'ferry'
+            ? 0.3
+            : mode === 'brt'
+              ? 2.5
+              : mode === 'cable_car'
+                ? 2.0
+                : mode === 'intercity'
+                  ? 12
+                  : 5;
   return Number(
-    ((distanceKm * basePerKm * modeMultiplier + fixedStationTieIn) * complexityFactor).toFixed(1)
+    ((distanceKm * basePerKm * modeMultiplier + fixedStationTieIn) * complexityFactor).toFixed(2)
   );
 }
 
