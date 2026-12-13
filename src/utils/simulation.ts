@@ -11,6 +11,7 @@ import {
 } from '../../shared/types';
 import { bearingDegrees, interpolateLatLng } from './geo';
 import { estimateStationImpact } from './impact';
+import { computePoiDemandForStation } from './poiEngine';
 import {
   INITIAL_WEEK_MINUTES,
   getTimeDemandMultiplier,
@@ -158,6 +159,8 @@ export function computeSimulationSnapshot(
     const lastStation = stationsById.get(line.stationIds[line.stationIds.length - 1]);
     if (!firstStation || !lastStation) continue;
 
+    const isCircular =
+      line.stationIds.length >= 3 && firstStation.id === lastStation.id;
     let oneWayRealMinutes = 0;
 
     for (const seg of line.segments) {
@@ -177,7 +180,9 @@ export function computeSimulationSnapshot(
         to,
         elevation: seg.elevation,
         direction: 'forward',
-        terminusName: lastStation.name,
+        terminusName: isCircular
+          ? `Circular (${firstStation.name})`
+          : lastStation.name,
         travelTimeSec,
         dwellTimeSec,
         totalTimeSec: travelTimeSec + dwellTimeSec,
@@ -187,27 +192,33 @@ export function computeSimulationSnapshot(
 
     if (forwardHops.length === 0) continue;
 
-    const backwardHops: Hop[] = [...forwardHops].reverse().map((hop) => ({
-      from: hop.to,
-      to: hop.from,
-      elevation: hop.elevation,
-      direction: 'backward',
-      terminusName: firstStation.name,
-      travelTimeSec: hop.travelTimeSec,
-      dwellTimeSec: hop.dwellTimeSec,
-      totalTimeSec: hop.totalTimeSec,
-      realTravelMin: hop.realTravelMin,
-    }));
+    const isUnidirectional = line.mode === 'bus';
+    const backwardHops: Hop[] = isUnidirectional
+      ? []
+      : [...forwardHops].reverse().map((hop) => ({
+          from: hop.to,
+          to: hop.from,
+          elevation: hop.elevation,
+          direction: 'backward',
+          terminusName: firstStation.name,
+          travelTimeSec: hop.travelTimeSec,
+          dwellTimeSec: hop.dwellTimeSec,
+          totalTimeSec: hop.totalTimeSec,
+          realTravelMin: hop.realTravelMin,
+        }));
 
     const roundTripHops = [...forwardHops, ...backwardHops];
     const roundTripDuration = roundTripHops.reduce((acc, h) => acc + h.totalTimeSec, 0);
     if (roundTripDuration <= 0) continue;
 
-    const totalTrains = Math.max(2, line.trainsPerDirection * 2);
+    const totalTrains = isUnidirectional
+      ? Math.max(1, line.trainsPerDirection)
+      : Math.max(2, line.trainsPerDirection * 2);
     const headwaySec = roundTripDuration / totalTrains;
+    const cycleRealMinutes = isUnidirectional ? oneWayRealMinutes : oneWayRealMinutes * 2;
     const headwayMinutes = Math.max(
       1.5,
-      Number(((oneWayRealMinutes * 2) / totalTrains).toFixed(1))
+      Number((cycleRealMinutes / totalTrains).toFixed(1))
     );
 
     const uniqueStationIds = Array.from(new Set(line.stationIds));
@@ -235,7 +246,8 @@ export function computeSimulationSnapshot(
       }
 
       const timeMult = getTimeDemandMultiplier(clock.dayIndex, clock.hour, city, st);
-      totalStationDemand += imp.dailyPassengers * stationMult * timeMult;
+      const poiExtra = computePoiDemandForStation(st.poiProfile, clock.dayIndex, clock.hour);
+      totalStationDemand += (imp.dailyPassengers * timeMult + poiExtra) * stationMult;
     }
 
     const lineFareBrl =
@@ -374,7 +386,8 @@ export function computeSimulationSnapshot(
     const imp =
       st.impact ?? estimateStationImpact(st.lat, st.lng, city, [], 'underground');
     const timeMult = getTimeDemandMultiplier(clock.dayIndex, clock.hour, city, st);
-    const paxPerMinute = ((imp.dailyPassengers * timeMult) * 0.11) / 60;
+    const poiExtra = computePoiDemandForStation(st.poiProfile, clock.dayIndex, clock.hour);
+    const paxPerMinute = ((imp.dailyPassengers * timeMult + poiExtra) * 0.11) / 60;
     const headwayFactor = Math.min(2.5, (stationArrivalFactor.get(st.id) ?? 6) / 6);
     const cyclePhase = stationVisitIntervals.get(st.id) ?? 0.5;
     const jitter = 0.88 + 0.24 * Math.sin(simTimeSeconds * 0.7 + st.lat * 100);

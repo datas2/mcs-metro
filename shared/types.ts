@@ -45,6 +45,27 @@ export interface StationImpact {
   avgTimeSavedMin: number;
 }
 
+export type PoiCategory =
+  | 'market'
+  | 'church'
+  | 'hospital'
+  | 'cemetery'
+  | 'shop'
+  | 'school'
+  | 'theater'
+  | 'mall'
+  | 'police'
+  | 'fire_station'
+  | 'recreation'
+  | 'park'
+  | 'bus_terminal';
+
+export interface StationPoiSummary {
+  counts: Partial<Record<PoiCategory, number>>;
+  totalPois: number;
+  constructionComplexityFactor: number; // 1.0 = normal, >1.0 = dense/sensitive area
+}
+
 export interface Station {
   id: string;
   name: string;
@@ -53,6 +74,7 @@ export interface Station {
   kind?: StationKind;
   createdAt: number;
   impact?: StationImpact;
+  poiProfile?: StationPoiSummary;
 }
 
 export interface LineSegment {

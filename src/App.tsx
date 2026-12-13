@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
+  ArrowRight,
   Building2,
   Car,
   Clock,
@@ -52,6 +53,7 @@ import {
   formatRadiusLabel,
   type CatchmentRadiusMeters,
 } from './utils/impact';
+import { getSegmentPoiCostFactor } from './utils/poiEngine';
 import type { SimulationSnapshot } from './utils/simulation';
 import {
   INITIAL_WEEK_MINUTES,
@@ -285,11 +287,10 @@ export default function App() {
 
   const totalActiveTrains = useMemo(
     () =>
-      lines.reduce(
-        (acc, line) =>
-          line.segments.length > 0 ? acc + line.trainsPerDirection * 2 : acc,
-        0
-      ),
+      lines.reduce((acc, line) => {
+        if (line.segments.length === 0) return acc;
+        return acc + (line.mode === 'bus' ? line.trainsPerDirection : line.trainsPerDirection * 2);
+      }, 0),
     [lines]
   );
 
@@ -420,6 +421,25 @@ export default function App() {
       showToast(
         `${newStation.name} criada (-R$ ${stationCost} mi • ${formatCompactNumber(impact.carsRemovedPerDay)} carros/dia fora das ruas)`
       );
+
+      // Silently enrich station with real-world OSM POIs in the background
+      fetch('/api/pois/station', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lat, lng }),
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { poiProfile?: Station['poiProfile'] } | null) => {
+          if (!data?.poiProfile) return;
+          setStations((prev) =>
+            prev.map((s) =>
+              s.id === newStation.id ? { ...s, poiProfile: data.poiProfile } : s
+            )
+          );
+        })
+        .catch(() => {
+          // Silent fallback
+        });
     },
     [
       budgetMillions,
@@ -537,11 +557,12 @@ export default function App() {
       const targetLine = ensureLineExistsOrOpenModal();
       if (!targetLine) return;
 
-      // Check if this segment already exists on this line
-      const alreadyConnected = targetLine.segments.some(
-        (seg) =>
-          (seg.fromStationId === fromId && seg.toStationId === toId) ||
-          (seg.fromStationId === toId && seg.toStationId === fromId)
+      // For unidirectional bus lines, allow opposite direction (B -> A) on the same street!
+      const alreadyConnected = targetLine.segments.some((seg) =>
+        targetLine.mode === 'bus'
+          ? seg.fromStationId === fromId && seg.toStationId === toId
+          : (seg.fromStationId === fromId && seg.toStationId === toId) ||
+            (seg.fromStationId === toId && seg.toStationId === fromId)
       );
       if (alreadyConnected) {
         showToast('Essas estações já estão conectadas nesta linha.');
@@ -550,10 +571,12 @@ export default function App() {
       }
 
       const distanceKm = haversineDistanceKm(fromStation, toStation);
+      const poiCostFactor = getSegmentPoiCostFactor(fromStation, toStation, elevation);
       const costMillions = calculateSegmentCostMillions(
         distanceKm,
         elevation,
-        targetLine.mode
+        targetLine.mode,
+        poiCostFactor
       );
 
       if (budgetMillions < costMillions) {
@@ -567,25 +590,58 @@ export default function App() {
       let updatedStationIds = [...targetLine.stationIds];
       let segFrom = fromId;
       let segTo = toId;
+      let prependSegment = false;
 
-      if (updatedStationIds.length === 0) {
-        updatedStationIds = [fromId, toId];
-      } else {
-        const lastId = updatedStationIds[updatedStationIds.length - 1];
-        const firstId = updatedStationIds[0];
-        if (fromId === lastId) {
-          updatedStationIds.push(toId);
-        } else if (fromId === firstId) {
-          updatedStationIds.unshift(toId);
-          segFrom = toId;
-          segTo = fromId;
-        } else if (toId === lastId) {
-          updatedStationIds.push(fromId);
-          segFrom = toId;
-          segTo = fromId;
+      if (targetLine.mode === 'bus') {
+        // Bus lines are strictly unidirectional: A -> B -> C -> ... -> F -> A (if circular)
+        if (updatedStationIds.length === 0) {
+          updatedStationIds = [fromId, toId];
         } else {
-          // Branch / extension from last station
+          const firstId = updatedStationIds[0];
+          const lastId = updatedStationIds[updatedStationIds.length - 1];
+          const isAlreadyClosed =
+            updatedStationIds.length >= 3 && firstId === lastId;
+
+          if (isAlreadyClosed) {
+            showToast(
+              'Esta linha circular de ônibus já está fechada. Desfaça o último trecho para editar.'
+            );
+            return;
+          }
+
+          if (fromId !== lastId) {
+            const lastSt = stations.find((s) => s.id === lastId);
+            showToast(
+              `Linha de ônibus segue sentido único a partir de ${lastSt?.name ?? 'última parada'}.`
+            );
+            setConnectFromStationId(lastId);
+            return;
+          }
+
+          // Strictly append: segFrom = lastId, segTo = toId (even if toId === firstId to close loop)
           updatedStationIds.push(toId);
+        }
+      } else {
+        if (updatedStationIds.length === 0) {
+          updatedStationIds = [fromId, toId];
+        } else {
+          const lastId = updatedStationIds[updatedStationIds.length - 1];
+          const firstId = updatedStationIds[0];
+          if (fromId === lastId) {
+            updatedStationIds.push(toId);
+          } else if (fromId === firstId) {
+            updatedStationIds.unshift(toId);
+            segFrom = toId;
+            segTo = fromId;
+            prependSegment = true;
+          } else if (toId === lastId) {
+            updatedStationIds.push(fromId);
+            segFrom = toId;
+            segTo = fromId;
+          } else {
+            // Branch / extension from last station
+            updatedStationIds.push(toId);
+          }
         }
       }
 
@@ -601,10 +657,9 @@ export default function App() {
       setLines((prev) =>
         prev.map((l) => {
           if (l.id !== targetLine.id) return l;
-          const nextSegments =
-            segFrom === toId && fromId === updatedStationIds[1]
-              ? [newSegment, ...l.segments]
-              : [...l.segments, newSegment];
+          const nextSegments = prependSegment
+            ? [newSegment, ...l.segments]
+            : [...l.segments, newSegment];
           return {
             ...l,
             stationIds: updatedStationIds,
@@ -614,9 +669,15 @@ export default function App() {
       );
 
       setBudgetMillions((prev) => Number((prev - costMillions).toFixed(1)));
-      setConnectFromStationId(toId);
+      const closedLoopNow =
+        targetLine.mode === 'bus' &&
+        updatedStationIds.length >= 3 &&
+        updatedStationIds[0] === updatedStationIds[updatedStationIds.length - 1];
+      setConnectFromStationId(closedLoopNow ? null : toId);
       showToast(
-        `${targetLine.code}: ${fromStation.name} ⇄ ${toStation.name} (${ELEVATION_SPECS[elevation].shortLabel}, ${distanceKm.toFixed(2)} km)`
+        closedLoopNow
+          ? `${targetLine.code}: Circuito circular fechado em ${toStation.name}!`
+          : `${targetLine.code}: ${fromStation.name} ${targetLine.mode === 'bus' ? '→' : '⇄'} ${toStation.name} (${ELEVATION_SPECS[elevation].shortLabel}, ${distanceKm.toFixed(2)} km)`
       );
     },
     [stations, ensureLineExistsOrOpenModal, budgetMillions, showToast]
@@ -1414,11 +1475,23 @@ export default function App() {
                   {firstSt && lastSt ? (
                     <>
                       <div className="line-route-summary">
-                        <span>{firstSt.name}</span>
-                        <ArrowLeftRight size={12} />
-                        <span>{lastSt.name}</span>
+                        {line.mode === 'bus' &&
+                        line.stationIds.length >= 3 &&
+                        firstSt.id === lastSt.id ? (
+                          <span>↻ Circular ({firstSt.name})</span>
+                        ) : (
+                          <>
+                            <span>{firstSt.name}</span>
+                            {line.mode === 'bus' ? (
+                              <ArrowRight size={12} />
+                            ) : (
+                              <ArrowLeftRight size={12} />
+                            )}
+                            <span>{lastSt.name}</span>
+                          </>
+                        )}
                         <span className="station-count">
-                          ({line.stationIds.length} est.)
+                          ({new Set(line.stationIds).size} est.)
                         </span>
                       </div>
 
@@ -1469,8 +1542,17 @@ export default function App() {
 
                   <div className="fleet-row">
                     <span className="fleet-label">
-                      Frota bi-direcional: <strong>{line.trainsPerDirection * 2} trens</strong>{' '}
-                      ({line.trainsPerDirection}/sentido)
+                      {line.mode === 'bus' ? (
+                        <>
+                          Sentido único: <strong>{line.trainsPerDirection} ônibus</strong>
+                        </>
+                      ) : (
+                        <>
+                          Frota bi-direcional:{' '}
+                          <strong>{line.trainsPerDirection * 2} veículos</strong> (
+                          {line.trainsPerDirection}/sentido)
+                        </>
+                      )}
                     </span>
                     <div className="fleet-controls">
                       <button
@@ -2200,7 +2282,9 @@ export default function App() {
                   Cancelar
                 </button>
                 <button type="submit" className="btn btn-primary">
-                  Criar Linha Bi-direcional
+                  {newLineMode === 'bus'
+                    ? 'Criar Linha (Sentido Único)'
+                    : 'Criar Linha Bi-direcional'}
                 </button>
               </div>
             </form>

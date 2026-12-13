@@ -4,12 +4,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CITY_PRESETS } from './cities.js';
+import { fetchStationPoiSummary } from './poiService.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = __dirname.includes('dist-server')
     ? path.resolve(__dirname, '..', '..')
     : path.resolve(__dirname, '..');
 const SAVES_DIR = path.join(ROOT_DIR, 'data', 'saves');
+const CACHE_DIR = path.join(ROOT_DIR, 'data', 'cache');
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
 const app = express();
 const PORT = Number(process.env.PORT ?? 3001);
@@ -26,6 +28,15 @@ app.get('/api/health', (_req, res) => {
 });
 app.get('/api/cities', (_req, res) => {
     res.json({ cities: CITY_PRESETS });
+});
+app.post('/api/pois/station', async (req, res) => {
+    const body = req.body;
+    if (typeof body?.lat !== 'number' || typeof body?.lng !== 'number') {
+        res.status(400).json({ error: 'Coordenadas inválidas.' });
+        return;
+    }
+    const summary = await fetchStationPoiSummary(body.lat, body.lng, CACHE_DIR);
+    res.json({ poiProfile: summary });
 });
 app.get('/api/cities/search', async (req, res) => {
     const q = String(req.query.q ?? '').trim();

@@ -30,7 +30,8 @@ export function haversineDistanceKm(
 export function calculateSegmentCostMillions(
   distanceKm: number,
   elevation: TrackElevation,
-  mode: LineMode
+  mode: LineMode,
+  complexityFactor = 1.0
 ): number {
   const basePerKm = ELEVATION_SPECS[elevation].costPerKmMillions;
   const modeMultiplier = LINE_MODE_SPECS[mode].costMultiplier;
@@ -42,7 +43,9 @@ export function calculateSegmentCostMillions(
         : mode === 'cable_car'
           ? 5
           : 8;
-  return Number((distanceKm * basePerKm * modeMultiplier + fixedStationTieIn).toFixed(1));
+  return Number(
+    ((distanceKm * basePerKm * modeMultiplier + fixedStationTieIn) * complexityFactor).toFixed(1)
+  );
 }
 
 export function interpolateLatLng(

@@ -13,6 +13,7 @@ import {
   type TransitLine,
 } from '../../shared/types';
 import { calculateSegmentCostMillions, haversineDistanceKm } from '../utils/geo';
+import { getSegmentPoiCostFactor } from '../utils/poiEngine';
 import {
   computeSimulationSnapshot,
   type SimulationSnapshot,
@@ -362,14 +363,42 @@ export function MetroMap({
 
     // Draw all line segments
     for (const line of lines) {
+      const isBus = line.mode === 'bus';
+      const arrowSym = isBus ? '→' : '⇄';
       for (const seg of line.segments) {
         const from = stationsById.get(seg.fromStationId);
         const to = stationsById.get(seg.toStationId);
         if (!from || !to) continue;
 
+        let fromLat = from.lat;
+        let fromLng = from.lng;
+        let toLat = to.lat;
+        let toLng = to.lng;
+
+        // If unidirectional bus uses the same street in opposite directions, offset lanes slightly
+        if (isBus) {
+          const hasOpposite = line.segments.some(
+            (other) =>
+              other.fromStationId === seg.toStationId &&
+              other.toStationId === seg.fromStationId
+          );
+          if (hasOpposite) {
+            const dLat = to.lat - from.lat;
+            const dLng = to.lng - from.lng;
+            const len = Math.hypot(dLat, dLng) || 1;
+            const offset = 0.00016;
+            const perpLat = (-dLng / len) * offset;
+            const perpLng = (dLat / len) * offset;
+            fromLat += perpLat;
+            fromLng += perpLng;
+            toLat += perpLat;
+            toLng += perpLng;
+          }
+        }
+
         const latlngs: L.LatLngExpression[] = [
-          [from.lat, from.lng],
-          [to.lat, to.lng],
+          [fromLat, fromLng],
+          [toLat, toLng],
         ];
 
         // Visual differentiation by elevation
@@ -397,7 +426,7 @@ export function MetroMap({
           }).addTo(tracksLayer);
 
           topLine.bindTooltip(
-            `<strong>${line.code} — ${line.name}</strong><br/>${from.name} ⇄ ${to.name}<br/>Elevado • ${seg.distanceKm.toFixed(2)} km`,
+            `<strong>${line.code} — ${line.name}</strong><br/>${from.name} ${arrowSym} ${to.name}<br/>Elevado • ${seg.distanceKm.toFixed(2)} km`,
             { sticky: true }
           );
         } else if (seg.elevation === 'underground') {
@@ -459,7 +488,7 @@ export function MetroMap({
           }).addTo(tracksLayer);
 
           streetLine.bindTooltip(
-            `<strong>${line.code} — ${line.name}</strong><br/>${from.name} ⇄ ${to.name}<br/>Nível da Rua • ${seg.distanceKm.toFixed(2)} km`,
+            `<strong>${line.code} — ${line.name}</strong><br/>${from.name} ${arrowSym} ${to.name}<br/>Nível da Rua${isBus ? ' (Sentido Único)' : ''} • ${seg.distanceKm.toFixed(2)} km`,
             { sticky: true }
           );
         }
@@ -521,7 +550,8 @@ export function MetroMap({
           previewLayer.clearLayers();
           const dist = haversineDistanceKm(connectOrigin, station);
           const mode = propsRef.current.activeLine?.mode ?? 'metro';
-          const cost = calculateSegmentCostMillions(dist, activeElevation, mode);
+          const costFactor = getSegmentPoiCostFactor(connectOrigin, station, activeElevation);
+          const cost = calculateSegmentCostMillions(dist, activeElevation, mode, costFactor);
           const elevSpec = ELEVATION_SPECS[activeElevation];
 
           const preview = L.polyline(
