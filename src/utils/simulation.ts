@@ -18,9 +18,9 @@ import {
   hasPortOrAirportConnection,
 } from './poiEngine';
 import {
-  INITIAL_WEEK_MINUTES,
+  INITIAL_YEAR_MINUTES,
   getTimeDemandMultiplier,
-  parseWeekMinutes,
+  parseYearMinutes,
   type ParsedClock,
 } from './timeDemand';
 
@@ -69,12 +69,24 @@ export interface EconomySnapshot {
   operatingCostByModeMillions: Record<LineMode, number>;
 }
 
+export interface NetworkPerformanceMetrics {
+  totalActiveRiders: number;
+  totalDailyRiders: number;
+  activeRidersByMode: Record<LineMode, number>;
+  dailyRidersByMode: Record<LineMode, number>;
+  avgSpeedKmh: number;
+  avgHeadwayMinutes: number;
+  avgOccupancyPct: number;
+  multimodalIntegrationPct: number;
+}
+
 export interface SimulationSnapshot {
   clock: ParsedClock;
   trains: ActiveTrain[];
   lineStats: Record<string, LineLiveStats>;
   stationQueues: Record<string, StationLiveQueue>;
   economy: EconomySnapshot;
+  networkMetrics: NetworkPerformanceMetrics;
 }
 
 interface Hop {
@@ -99,9 +111,9 @@ export function computeSimulationSnapshot(
   simTimeSeconds: number,
   city: CityPreset,
   tariffConfig: TariffConfig = DEFAULT_TARIFF_CONFIG,
-  weekMinutes: number = INITIAL_WEEK_MINUTES
+  yearMinutes: number = INITIAL_YEAR_MINUTES
 ): SimulationSnapshot {
-  const clock = parseWeekMinutes(weekMinutes);
+  const clock = parseYearMinutes(yearMinutes);
   const stationsById = new Map<string, Station>();
   for (const s of stations) stationsById.set(s.id, s);
 
@@ -132,6 +144,34 @@ export function computeSimulationSnapshot(
   let totalOperatingCostPerCycle = 0;
   let totalTicketRevenuePerCycle = 0;
   let totalTerminalIntegrationBonus = 0;
+  let totalActiveRiders = 0;
+  let speedSum = 0;
+  let headwaySum = 0;
+  let occSum = 0;
+  let activeLineCount = 0;
+  const activeRidersByMode: Record<LineMode, number> = {
+    metro: 0,
+    vlt: 0,
+    monorail: 0,
+    bus: 0,
+    brt: 0,
+    trolleybus: 0,
+    cable_car: 0,
+    ferry: 0,
+    intercity: 0,
+  };
+  const dailyRidersByMode: Record<LineMode, number> = {
+    metro: 0,
+    vlt: 0,
+    monorail: 0,
+    bus: 0,
+    brt: 0,
+    trolleybus: 0,
+    cable_car: 0,
+    ferry: 0,
+    intercity: 0,
+  };
+
   const revenueByModeMillions: Record<LineMode, number> = {
     metro: 0,
     vlt: 0,
@@ -290,8 +330,19 @@ export function computeSimulationSnapshot(
         }
       }
 
-      const timeMult = getTimeDemandMultiplier(clock.dayIndex, clock.hour, city, st);
-      const poiExtra = computePoiDemandForStation(st.poiProfile, clock.dayIndex, clock.hour);
+      const timeMult = getTimeDemandMultiplier(
+        clock.dayIndex,
+        clock.hour,
+        city,
+        st,
+        clock.monthIndex
+      );
+      const poiExtra = computePoiDemandForStation(
+        st.poiProfile,
+        clock.dayIndex,
+        clock.hour,
+        clock.monthIndex
+      );
       totalStationDemand += (imp.dailyPassengers * timeMult + poiExtra) * stationMult;
     }
 
@@ -397,6 +448,14 @@ export function computeSimulationSnapshot(
       (operatingCostByModeMillions[line.mode] + lineOpCost).toFixed(2)
     );
 
+    totalActiveRiders += activeRiders;
+    activeRidersByMode[line.mode] += activeRiders;
+    dailyRidersByMode[line.mode] += dailyRiders;
+    activeLineCount += 1;
+    speedSum += oneWayRealMinutes > 0 ? (lineKm / oneWayRealMinutes) * 60 : 0;
+    headwaySum += headwayMinutes;
+    occSum += occupancyPct;
+
     lineStats[line.id] = {
       lineId: line.id,
       dailyRiders,
@@ -473,8 +532,19 @@ export function computeSimulationSnapshot(
 
     const imp =
       st.impact ?? estimateStationImpact(st.lat, st.lng, city, [], 'underground');
-    const timeMult = getTimeDemandMultiplier(clock.dayIndex, clock.hour, city, st);
-    const poiExtra = computePoiDemandForStation(st.poiProfile, clock.dayIndex, clock.hour);
+    const timeMult = getTimeDemandMultiplier(
+      clock.dayIndex,
+      clock.hour,
+      city,
+      st,
+      clock.monthIndex
+    );
+    const poiExtra = computePoiDemandForStation(
+      st.poiProfile,
+      clock.dayIndex,
+      clock.hour,
+      clock.monthIndex
+    );
     const paxPerMinute = ((imp.dailyPassengers * timeMult + poiExtra) * 0.11) / 60;
     const headwayFactor = Math.min(2.5, (stationArrivalFactor.get(st.id) ?? 6) / 6);
     const cyclePhase = stationVisitIntervals.get(st.id) ?? 0.5;
@@ -517,6 +587,15 @@ export function computeSimulationSnapshot(
     (revenuePerCycleMillions - operatingCostPerCycleMillions).toFixed(2)
   );
 
+  const connectedStations = stations.filter((s) => (stationLinesMap.get(s.id)?.length ?? 0) > 0);
+  const integratedStations = connectedStations.filter(
+    (s) => (stationLinesMap.get(s.id)?.length ?? 0) >= 2 || s.kind === 'terminal'
+  );
+  const multimodalIntegrationPct =
+    connectedStations.length > 0
+      ? Math.round((integratedStations.length / connectedStations.length) * 100)
+      : 0;
+
   return {
     clock,
     trains,
@@ -529,6 +608,21 @@ export function computeSimulationSnapshot(
       totalDailyRiders,
       revenueByModeMillions,
       operatingCostByModeMillions,
+    },
+    networkMetrics: {
+      totalActiveRiders,
+      totalDailyRiders,
+      activeRidersByMode,
+      dailyRidersByMode,
+      avgSpeedKmh:
+        activeLineCount > 0 ? Math.round(speedSum / activeLineCount) : 0,
+      avgHeadwayMinutes:
+        activeLineCount > 0
+          ? Number((headwaySum / activeLineCount).toFixed(1))
+          : 0,
+      avgOccupancyPct:
+        activeLineCount > 0 ? Math.round(occSum / activeLineCount) : 0,
+      multimodalIntegrationPct,
     },
   };
 }

@@ -6,6 +6,7 @@ import type {
   TrackElevation,
 } from '../../shared/types';
 import { haversineDistanceKm } from './geo';
+import { getPoiSeasonalFactor } from './timeDemand';
 
 interface PoiDemandRule {
   basePaxPerPlace: number;
@@ -158,7 +159,8 @@ export function hasPortOrAirportConnection(
 export function computePoiDemandForStation(
   poiProfile: StationPoiSummary | undefined,
   dayIndex: number,
-  hour: number
+  hour: number,
+  monthIndex = 2
 ): number {
   if (!poiProfile || poiProfile.totalPois === 0) return 0;
 
@@ -171,7 +173,10 @@ export function computePoiDemandForStation(
     if (!rule) continue;
     const effectiveCount = Math.min(rule.capCount, count);
     extraPax +=
-      effectiveCount * rule.basePaxPerPlace * rule.hourlyMultiplier(dayIndex, hour);
+      effectiveCount *
+      rule.basePaxPerPlace *
+      rule.hourlyMultiplier(dayIndex, hour) *
+      getPoiSeasonalFactor(cat, monthIndex);
   }
 
   return Math.round(extraPax);

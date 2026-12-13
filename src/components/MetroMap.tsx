@@ -18,7 +18,7 @@ import {
   computeSimulationSnapshot,
   type SimulationSnapshot,
 } from '../utils/simulation';
-import { INITIAL_WEEK_MINUTES, MINUTES_PER_WEEK } from '../utils/timeDemand';
+import { INITIAL_YEAR_MINUTES, MINUTES_PER_YEAR } from '../utils/timeDemand';
 
 export type MapTool = 'station' | 'connect' | 'select';
 export type BaseMapStyle = 'tracestrack' | 'opentopomap' | 'osm' | 'positron';
@@ -42,7 +42,7 @@ interface MetroMapProps {
   selectedStationId: string | null;
   simSpeed: number;
   tariffConfig?: TariffConfig;
-  jumpToWeekMinutes?: { value: number; key: number } | null;
+  jumpToYearMinutes?: { value: number; key: number } | null;
   onMapClickAddStation: (lat: number, lng: number) => void;
   onMapHoverLatLng?: (coords: { lat: number; lng: number } | null) => void;
   onStationClick: (stationId: string) => void;
@@ -70,7 +70,7 @@ export function MetroMap({
   selectedStationId,
   simSpeed,
   tariffConfig = DEFAULT_TARIFF_CONFIG,
-  jumpToWeekMinutes = null,
+  jumpToYearMinutes = null,
   onMapClickAddStation,
   onMapHoverLatLng,
   onStationClick,
@@ -89,15 +89,15 @@ export function MetroMap({
   const stationMarkersRef = useRef<Map<string, L.Marker>>(new Map());
   const trainsLayerRef = useRef<L.LayerGroup | null>(null);
   const trainMarkersRef = useRef<Map<string, L.Marker>>(new Map());
-  const weekMinutesRef = useRef<number>(INITIAL_WEEK_MINUTES);
+  const yearMinutesRef = useRef<number>(INITIAL_YEAR_MINUTES);
 
   useEffect(() => {
-    if (jumpToWeekMinutes) {
-      weekMinutesRef.current =
-        ((jumpToWeekMinutes.value % MINUTES_PER_WEEK) + MINUTES_PER_WEEK) %
-        MINUTES_PER_WEEK;
+    if (jumpToYearMinutes) {
+      yearMinutesRef.current =
+        ((jumpToYearMinutes.value % MINUTES_PER_YEAR) + MINUTES_PER_YEAR) %
+        MINUTES_PER_YEAR;
     }
-  }, [jumpToWeekMinutes]);
+  }, [jumpToYearMinutes]);
 
   // Latest props in refs for event handlers & animation loop
   const propsRef = useRef({
@@ -652,8 +652,8 @@ export function MetroMap({
       if (curSpeed > 0) {
         simTimeSec += dtSec * curSpeed;
         // 3.5 simulated minutes per real second at 1x speed
-        weekMinutesRef.current =
-          (weekMinutesRef.current + dtSec * curSpeed * 3.5) % MINUTES_PER_WEEK;
+        yearMinutesRef.current =
+          (yearMinutesRef.current + dtSec * curSpeed * 3.5) % MINUTES_PER_YEAR;
       }
 
       const snapshot = computeSimulationSnapshot(
@@ -662,7 +662,7 @@ export function MetroMap({
         simTimeSec,
         curCity,
         curTariff,
-        weekMinutesRef.current
+        yearMinutesRef.current
       );
 
       // Update waiting passenger badges on station pins

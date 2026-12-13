@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   ArrowRight,
+  BarChart3,
   Building2,
   Car,
   Clock,
@@ -63,12 +64,14 @@ import {
 import { getSegmentPoiCostFactor } from './utils/poiEngine';
 import type { SimulationSnapshot } from './utils/simulation';
 import {
-  INITIAL_WEEK_MINUTES,
+  INITIAL_YEAR_MINUTES,
   MINUTES_PER_DAY,
+  MONTHS_SHORT,
   WEEKDAYS_FULL,
   compute24hDemandProfile,
   computeWeeklyDemandProfile,
-  parseWeekMinutes,
+  getDayOfYearForMonthDay,
+  parseYearMinutes,
 } from './utils/timeDemand';
 
 const DEFAULT_CITY: CityPreset = {
@@ -172,13 +175,14 @@ export default function App() {
   const [showCityDossierModal, setShowCityDossierModal] = useState<boolean>(false);
   const [showFinanceModal, setShowFinanceModal] = useState<boolean>(false);
   const [showTimeModal, setShowTimeModal] = useState<boolean>(false);
-  const [openHudPopover, setOpenHudPopover] = useState<
-    'stations' | 'km' | 'fleet' | 'cars' | 'co2' | 'balance' | null
-  >(null);
+  const [showMetricsModal, setShowMetricsModal] = useState<boolean>(false);
+  const [metricsTab, setMetricsTab] = useState<'overview' | 'modes' | 'environment'>(
+    'overview'
+  );
   const [connectionHistory, setConnectionHistory] = useState<
     Array<{ lineId: string; segmentId: string }>
   >([]);
-  const [jumpToWeekMinutes, setJumpToWeekMinutes] = useState<{
+  const [jumpToYearMinutes, setJumpToYearMinutes] = useState<{
     value: number;
     key: number;
   } | null>(null);
@@ -533,23 +537,51 @@ export default function App() {
   }, [stations, currentCity]);
 
   const currentClock = useMemo(
-    () => liveStats?.clock ?? parseWeekMinutes(INITIAL_WEEK_MINUTES),
+    () => liveStats?.clock ?? parseYearMinutes(INITIAL_YEAR_MINUTES),
     [liveStats]
   );
 
   const curve24h = useMemo(
-    () => compute24hDemandProfile(currentClock.dayIndex, currentCity, stations),
-    [currentClock.dayIndex, currentCity, stations]
+    () =>
+      compute24hDemandProfile(
+        currentClock.dayIndex,
+        currentCity,
+        stations,
+        currentClock.monthIndex
+      ),
+    [currentClock.dayIndex, currentClock.monthIndex, currentCity, stations]
   );
 
   const curveWeekly = useMemo(
-    () => computeWeeklyDemandProfile(currentCity, stations),
-    [currentCity, stations]
+    () => computeWeeklyDemandProfile(currentCity, stations, currentClock.monthIndex),
+    [currentCity, stations, currentClock.monthIndex]
   );
 
-  const handleJumpClock = (dayIndex: number, hour: number, minute = 0) => {
-    setJumpToWeekMinutes({
-      value: dayIndex * MINUTES_PER_DAY + hour * 60 + minute,
+  const populationCoveragePct = useMemo(() => {
+    const cityPop = currentCity.populationCount ?? 1_000_000;
+    const totalServed = stations.reduce((acc, st) => {
+      const imp =
+        st.impact ??
+        estimateStationImpact(st.lat, st.lng, currentCity, [], 'underground');
+      const overlapDiscount = 1 - (imp.overlapPct * 0.7) / 100;
+      return acc + imp.population5km * overlapDiscount;
+    }, 0);
+    return Math.min(100, Math.round((totalServed / Math.max(100_000, cityPop)) * 100));
+  }, [stations, currentCity]);
+
+  const handleJumpClock = (
+    dayIndex: number,
+    hour: number,
+    minute = 0,
+    monthIndex = currentClock.monthIndex
+  ) => {
+    // Find a dayOfYear in the target month matching the desired dayIndex (Seg..Dom)
+    const baseDoy = getDayOfYearForMonthDay(monthIndex, 1);
+    const firstDayIdx = (baseDoy + 3) % 7;
+    const offset = (dayIndex - firstDayIdx + 7) % 7;
+    const targetDoy = baseDoy + offset;
+    setJumpToYearMinutes({
+      value: targetDoy * MINUTES_PER_DAY + hour * 60 + minute,
       key: Date.now(),
     });
   };
@@ -1136,18 +1168,6 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleGlobalUndoConnection]);
 
-  // Close HUD breakdown popover when clicking outside
-  useEffect(() => {
-    if (!openHudPopover) return;
-    const onDocClick = (e: MouseEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target?.closest('.stat-pill-wrap')) return;
-      setOpenHudPopover(null);
-    };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
-  }, [openHudPopover]);
-
   const handleDeleteLine = (lineId: string) => {
     const line = lines.find((l) => l.id === lineId);
     if (!line) return;
@@ -1319,7 +1339,7 @@ export default function App() {
         selectedStationId={selectedStationId}
         simSpeed={simSpeed}
         tariffConfig={tariffConfig}
-        jumpToWeekMinutes={jumpToWeekMinutes}
+        jumpToYearMinutes={jumpToYearMinutes}
         onMapClickAddStation={handleAddStation}
         onMapHoverLatLng={setHoverCoords}
         onStationClick={handleStationClick}
@@ -1361,6 +1381,14 @@ export default function App() {
           </button>
           <button
             className="btn btn-ghost btn-sm"
+            onClick={() => setShowMetricsModal(true)}
+            title="Painel completo de métricas da cidade e por modal"
+          >
+            <BarChart3 size={14} />
+            Métricas
+          </button>
+          <button
+            className="btn btn-ghost btn-sm"
             onClick={() => setShowFinanceModal(true)}
             title="Central financeira, tarifas e integrações"
           >
@@ -1378,198 +1406,20 @@ export default function App() {
             <span className="stat-label">Orçamento</span>
             <span className="stat-val accent">{formatCurrencyMillions(budgetMillions)}</span>
           </button>
-
-          {/* Estações */}
-          <div className="stat-pill-wrap">
-            <button
-              className={`stat-pill is-clickable ${openHudPopover === 'stations' ? 'open' : ''}`}
-              onClick={() =>
-                setOpenHudPopover((p) => (p === 'stations' ? null : 'stations'))
-              }
-            >
-              <span className="stat-label">Estações</span>
-              <span className="stat-val">{stations.length}</span>
-            </button>
-            {openHudPopover === 'stations' && (
-              <div className="hud-popover">
-                <div className="hud-popover-title">Pontos por Tipo</div>
-                <div className="hud-popover-row">
-                  <span>Pontos de Ônibus</span>
-                  <strong>{stationsBreakdown.byKind.bus_stop}</strong>
-                </div>
-                <div className="hud-popover-row">
-                  <span>Atracadouros (Balsa)</span>
-                  <strong>{stationsBreakdown.byKind.pier}</strong>
-                </div>
-                <div className="hud-popover-row">
-                  <span>Estações</span>
-                  <strong>{stationsBreakdown.byKind.standard}</strong>
-                </div>
-                <div className="hud-popover-row">
-                  <span>Estações Regionais</span>
-                  <strong>{stationsBreakdown.byKind.regional_station}</strong>
-                </div>
-                <div className="hud-popover-row">
-                  <span>Terminais Centralizadores</span>
-                  <strong>{stationsBreakdown.byKind.terminal}</strong>
-                </div>
-                <div className="hud-popover-divider" />
-                <div className="hud-popover-title">Pontos por Modal Atendido</div>
-                {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((m) => (
-                  <div key={m} className="hud-popover-row">
-                    <span>{LINE_MODE_SPECS[m].shortLabel}</span>
-                    <strong>{stationsBreakdown.byMode[m]}</strong>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Extensão */}
-          <div className="stat-pill-wrap">
-            <button
-              className={`stat-pill is-clickable ${openHudPopover === 'km' ? 'open' : ''}`}
-              onClick={() => setOpenHudPopover((p) => (p === 'km' ? null : 'km'))}
-            >
-              <span className="stat-label">Extensão</span>
-              <span className="stat-val">{totalKm.toFixed(1)} km</span>
-            </button>
-            {openHudPopover === 'km' && (
-              <div className="hud-popover">
-                <div className="hud-popover-title">Extensão por Modal</div>
-                {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((m) => (
-                  <div key={m} className="hud-popover-row">
-                    <span>{LINE_MODE_SPECS[m].shortLabel}</span>
-                    <strong>{kmByMode[m].toFixed(1)} km</strong>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Frota Ativa */}
-          <div className="stat-pill-wrap">
-            <button
-              className={`stat-pill is-clickable ${openHudPopover === 'fleet' ? 'open' : ''}`}
-              onClick={() =>
-                setOpenHudPopover((p) => (p === 'fleet' ? null : 'fleet'))
-              }
-            >
-              <span className="stat-label">Frota Ativa</span>
-              <span className="stat-val">{totalFleetCount}</span>
-            </button>
-            {openHudPopover === 'fleet' && (
-              <div className="hud-popover">
-                <div className="hud-popover-title">Veículos em Operação</div>
-                {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((m) => (
-                  <div key={m} className="hud-popover-row">
-                    <span>{LINE_MODE_SPECS[m].shortLabel}</span>
-                    <strong>{fleetByMode[m]}</strong>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Carros Retirados */}
-          <div className="stat-pill-wrap">
-            <button
-              className={`stat-pill is-clickable ${openHudPopover === 'cars' ? 'open' : ''}`}
-              onClick={() => setOpenHudPopover((p) => (p === 'cars' ? null : 'cars'))}
-            >
-              <span className="stat-label">Carros Retirados</span>
-              <span className="stat-val accent-blue">
-                -{formatCompactNumber(networkImpact.carsRemoved)}/dia
-              </span>
-            </button>
-            {openHudPopover === 'cars' && (
-              <div className="hud-popover">
-                <div className="hud-popover-title">Carros Retirados / Dia</div>
-                {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((m) => (
-                  <div key={m} className="hud-popover-row">
-                    <span>{LINE_MODE_SPECS[m].shortLabel}</span>
-                    <strong>-{formatCompactNumber(impactByMode.cars[m])}</strong>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* CO2 Evitado */}
-          <div className="stat-pill-wrap">
-            <button
-              className={`stat-pill is-clickable ${openHudPopover === 'co2' ? 'open' : ''}`}
-              onClick={() => setOpenHudPopover((p) => (p === 'co2' ? null : 'co2'))}
-            >
-              <span className="stat-label">CO₂ Evitado</span>
-              <span className="stat-val accent">
-                -{formatCompactNumber(networkImpact.annualCo2Saved)} t/ano
-              </span>
-            </button>
-            {openHudPopover === 'co2' && (
-              <div className="hud-popover">
-                <div className="hud-popover-title">CO₂ Evitado / Ano</div>
-                {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((m) => (
-                  <div key={m} className="hud-popover-row">
-                    <span>{LINE_MODE_SPECS[m].shortLabel}</span>
-                    <strong>-{formatCompactNumber(impactByMode.co2Saved[m])} t</strong>
-                  </div>
-                ))}
-                <div className="hud-popover-divider" />
-                <div className="hud-popover-row muted-row">
-                  <span>Custo CO₂ (obras)</span>
-                  <strong>+{formatCompactNumber(networkImpact.constructionCo2)} t</strong>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Saldo / Ciclo */}
           {liveStats && liveStats.economy.totalDailyRiders > 0 && (
-            <div className="stat-pill-wrap">
-              <button
-                className={`stat-pill is-clickable ${openHudPopover === 'balance' ? 'open' : ''}`}
-                onClick={() =>
-                  setOpenHudPopover((p) => (p === 'balance' ? null : 'balance'))
-                }
+            <button
+              className="stat-pill is-clickable"
+              onClick={() => setShowMetricsModal(true)}
+              title="Abrir painel de Métricas"
+            >
+              <span className="stat-label">Saldo / Ciclo</span>
+              <span
+                className={`stat-val ${liveStats.economy.netPerCycleMillions >= 0 ? 'accent' : 'amber'}`}
               >
-                <span className="stat-label">Saldo / Ciclo</span>
-                <span
-                  className={`stat-val ${liveStats.economy.netPerCycleMillions >= 0 ? 'accent' : 'amber'}`}
-                >
-                  {liveStats.economy.netPerCycleMillions >= 0 ? '+' : ''}
-                  R$ {liveStats.economy.netPerCycleMillions.toFixed(1).replace('.', ',')} mi
-                </span>
-              </button>
-              {openHudPopover === 'balance' && (
-                <div className="hud-popover hud-popover-wide">
-                  <div className="hud-popover-title">Saldo por Modal (Ciclo)</div>
-                  {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((m) => {
-                    const rev = liveStats.economy.revenueByModeMillions[m] ?? 0;
-                    const cost = liveStats.economy.operatingCostByModeMillions[m] ?? 0;
-                    const net = rev - cost;
-                    return (
-                      <div key={m} className="hud-popover-row">
-                        <span>{LINE_MODE_SPECS[m].shortLabel}</span>
-                        <strong className={net >= 0 ? 'pos' : 'neg'}>
-                          {net >= 0 ? '+' : ''}R$ {net.toFixed(2).replace('.', ',')} mi
-                        </strong>
-                      </div>
-                    );
-                  })}
-                  <div className="hud-popover-divider" />
-                  <button
-                    className="btn btn-xs btn-primary"
-                    onClick={() => {
-                      setOpenHudPopover(null);
-                      setShowFinanceModal(true);
-                    }}
-                  >
-                    Abrir Central Financeira
-                  </button>
-                </div>
-              )}
-            </div>
+                {liveStats.economy.netPerCycleMillions >= 0 ? '+' : ''}
+                R$ {liveStats.economy.netPerCycleMillions.toFixed(1).replace('.', ',')} mi
+              </span>
+            </button>
           )}
         </div>
 
@@ -1577,14 +1427,17 @@ export default function App() {
           <button
             className="clock-pill"
             onClick={() => setShowTimeModal(true)}
-            title="Abrir gráficos de fluxo horário e semanal"
+            title="Abrir calendário e gráficos de fluxo horário/semanal"
           >
             <Clock size={14} />
             <div className="clock-text">
               <strong>
-                {currentClock.dayShort} {currentClock.formattedTime}
+                {currentClock.formattedDate} • {currentClock.dayShort}{' '}
+                {currentClock.formattedTime}
               </strong>
-              <span>{currentClock.periodLabel}</span>
+              <span>
+                {currentClock.periodLabel} • {currentClock.seasonLabel}
+              </span>
             </div>
           </button>
 
@@ -2454,6 +2307,219 @@ export default function App() {
       {/* Toast Notification */}
       {toast && <div className="toast-banner">{toast}</div>}
 
+      {/* Modal: City Metrics (Painel Completo de Métricas) */}
+      {showMetricsModal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setShowMetricsModal(false)}
+        >
+          <div className="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <h2>
+                  <BarChart3 size={16} className="inline-icon" /> Métricas da Rede —{' '}
+                  {currentCity.name}, {currentCity.state}
+                </h2>
+                <span className="muted">
+                  {currentClock.formattedDate} • {currentClock.dayFull},{' '}
+                  {currentClock.formattedTime} ({currentClock.periodLabel})
+                </span>
+              </div>
+              <button
+                className="btn-icon-only"
+                onClick={() => setShowMetricsModal(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="dossier-tabs">
+              <button
+                className={`dossier-tab ${metricsTab === 'overview' ? 'active' : ''}`}
+                onClick={() => setMetricsTab('overview')}
+              >
+                Visão Geral
+              </button>
+              <button
+                className={`dossier-tab ${metricsTab === 'modes' ? 'active' : ''}`}
+                onClick={() => setMetricsTab('modes')}
+              >
+                Por Modal
+              </button>
+              <button
+                className={`dossier-tab ${metricsTab === 'environment' ? 'active' : ''}`}
+                onClick={() => setMetricsTab('environment')}
+              >
+                Impacto Ambiental
+              </button>
+            </div>
+
+            {metricsTab === 'overview' && (
+              <div className="metrics-overview">
+                <div className="metrics-kpi-grid">
+                  <div className="dossier-stat-box">
+                    <span className="stat-label">Estações / Pontos</span>
+                    <strong>{stations.length}</strong>
+                    <span className="muted">
+                      {stationsBreakdown.byKind.bus_stop} pts ônibus •{' '}
+                      {stationsBreakdown.byKind.standard} est. •{' '}
+                      {stationsBreakdown.byKind.terminal} term.
+                    </span>
+                  </div>
+                  <div className="dossier-stat-box">
+                    <span className="stat-label">Extensão Total</span>
+                    <strong>{totalKm.toFixed(1)} km</strong>
+                    <span className="muted">{lines.length} linha(s) cadastrada(s)</span>
+                  </div>
+                  <div className="dossier-stat-box">
+                    <span className="stat-label">Frota Ativa</span>
+                    <strong>{totalFleetCount} veículos</strong>
+                    <span className="muted">Em operação simultânea</span>
+                  </div>
+                  <div className="dossier-stat-box">
+                    <span className="stat-label">Passageiros (Agora / Dia)</span>
+                    <strong>
+                      {formatCompactNumber(
+                        liveStats?.networkMetrics.totalActiveRiders ?? 0
+                      )}{' '}
+                      /{' '}
+                      {formatCompactNumber(
+                        liveStats?.networkMetrics.totalDailyRiders ?? 0
+                      )}
+                    </strong>
+                    <span className="muted">Demanda no horário atual</span>
+                  </div>
+                  <div className="dossier-stat-box">
+                    <span className="stat-label">Velocidade Média</span>
+                    <strong>
+                      {liveStats?.networkMetrics.avgSpeedKmh ?? 0} km/h
+                    </strong>
+                    <span className="muted">
+                      Intervalo médio: {liveStats?.networkMetrics.avgHeadwayMinutes ?? 0}{' '}
+                      min
+                    </span>
+                  </div>
+                  <div className="dossier-stat-box">
+                    <span className="stat-label">Ocupação Média</span>
+                    <strong>
+                      {liveStats?.networkMetrics.avgOccupancyPct ?? 0}%
+                    </strong>
+                    <span className="muted">Capacidade utilizada da frota</span>
+                  </div>
+                  <div className="dossier-stat-box">
+                    <span className="stat-label">Cobertura Populacional</span>
+                    <strong>{populationCoveragePct}%</strong>
+                    <span className="muted">Da população de {currentCity.name}</span>
+                  </div>
+                  <div className="dossier-stat-box">
+                    <span className="stat-label">Integração Multimodal</span>
+                    <strong>
+                      {liveStats?.networkMetrics.multimodalIntegrationPct ?? 0}%
+                    </strong>
+                    <span className="muted">Pontos integrados / terminais</span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {metricsTab === 'modes' && (
+              <div className="metrics-table-wrap">
+                <table className="metrics-table">
+                  <thead>
+                    <tr>
+                      <th>Modal</th>
+                      <th>Pontos</th>
+                      <th>Extensão</th>
+                      <th>Frota</th>
+                      <th>Pax / Dia</th>
+                      <th>Carros / Dia</th>
+                      <th>CO₂ / Ano</th>
+                      <th>Saldo / Ciclo</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((m) => {
+                      const rev = liveStats?.economy.revenueByModeMillions[m] ?? 0;
+                      const cost =
+                        liveStats?.economy.operatingCostByModeMillions[m] ?? 0;
+                      const net = rev - cost;
+                      const paxDay =
+                        liveStats?.networkMetrics.dailyRidersByMode[m] ?? 0;
+                      return (
+                        <tr key={m}>
+                          <td>
+                            <strong>{LINE_MODE_SPECS[m].shortLabel}</strong>
+                          </td>
+                          <td>{stationsBreakdown.byMode[m]}</td>
+                          <td>{kmByMode[m].toFixed(1)} km</td>
+                          <td>{fleetByMode[m]}</td>
+                          <td>{formatCompactNumber(paxDay)}</td>
+                          <td>-{formatCompactNumber(impactByMode.cars[m])}</td>
+                          <td>-{formatCompactNumber(impactByMode.co2Saved[m])} t</td>
+                          <td className={net >= 0 ? 'pos' : 'neg'}>
+                            {net >= 0 ? '+' : ''}
+                            {formatCurrencyMillions(net)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {metricsTab === 'environment' && (
+              <div className="metrics-kpi-grid">
+                <div className="dossier-stat-box">
+                  <span className="stat-label">Carros Fora das Ruas</span>
+                  <strong className="accent">
+                    -{formatCompactNumber(networkImpact.carsRemoved)}/dia
+                  </strong>
+                  <span className="muted">Veículos individuais substituídos</span>
+                </div>
+                <div className="dossier-stat-box">
+                  <span className="stat-label">CO₂ Evitado / Ano</span>
+                  <strong className="accent">
+                    -{formatCompactNumber(networkImpact.annualCo2Saved)} t/ano
+                  </strong>
+                  <span className="muted">Redução líquida anual de emissões</span>
+                </div>
+                <div className="dossier-stat-box">
+                  <span className="stat-label">Custo CO₂ (Obras)</span>
+                  <strong className="amber">
+                    +{formatCompactNumber(networkImpact.constructionCo2)} t
+                  </strong>
+                  <span className="muted">Emissão incorporada na construção</span>
+                </div>
+                <div className="dossier-stat-box">
+                  <span className="stat-label">Payback Ambiental da Rede</span>
+                  <strong>
+                    {networkImpact.annualCo2Saved > 0
+                      ? `${Math.max(1, Math.round((networkImpact.constructionCo2 / networkImpact.annualCo2Saved) * 12))} meses`
+                      : '—'}
+                  </strong>
+                  <span className="muted">Tempo até compensar as obras</span>
+                </div>
+                <div className="dossier-stat-box">
+                  <span className="stat-label">Combustível Economizado</span>
+                  <strong className="accent">
+                    {formatCompactNumber(Math.round(networkImpact.carsRemoved * 3.8))} L/dia
+                  </strong>
+                  <span className="muted">Estimativa média (~3,8 L/carro/dia)</span>
+                </div>
+                <div className="dossier-stat-box">
+                  <span className="stat-label">Árvores Equivalentes</span>
+                  <strong className="accent">
+                    {formatCompactNumber(networkImpact.annualCo2Saved * 45)} árvores
+                  </strong>
+                  <span className="muted">Capacidade anual de absorção</span>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Modal: Time & Demand Flow (24h & Weekly) */}
       {showTimeModal && (
         <div className="modal-backdrop" onClick={() => setShowTimeModal(false)}>
@@ -2461,12 +2527,12 @@ export default function App() {
             <div className="modal-header">
               <div>
                 <h2>
-                  <Clock size={16} className="inline-icon" /> Fluxo de Passageiros —{' '}
-                  {currentClock.dayFull}, {currentClock.formattedTime}
+                  <Clock size={16} className="inline-icon" /> {currentClock.formattedDate}{' '}
+                  • {currentClock.dayFull}, {currentClock.formattedTime}
                 </h2>
                 <span className="muted">
-                  Período atual: <strong>{currentClock.periodLabel}</strong> • Acompanhe a
-                  variação horária e semanal da demanda.
+                  Período: <strong>{currentClock.periodLabel}</strong> •{' '}
+                  <strong>{currentClock.seasonLabel}</strong>
                 </span>
               </div>
               <button
@@ -2517,6 +2583,27 @@ export default function App() {
             </div>
 
             <div className="time-manual-row">
+              <label className="form-label">
+                Mês
+                <select
+                  className="text-input"
+                  value={currentClock.monthIndex}
+                  onChange={(e) =>
+                    handleJumpClock(
+                      currentClock.dayIndex,
+                      currentClock.hour,
+                      0,
+                      Number(e.target.value)
+                    )
+                  }
+                >
+                  {MONTHS_SHORT.map((m, idx) => (
+                    <option key={m} value={idx}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <label className="form-label flex-1">
                 Dia da Semana
                 <select

@@ -1,4 +1,4 @@
-import type { CityPreset, Station } from '../../shared/types';
+import type { CityPreset, PoiCategory, Station } from '../../shared/types';
 import { haversineDistanceKm } from './geo';
 
 export const WEEKDAYS_SHORT = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'] as const;
@@ -12,13 +12,38 @@ export const WEEKDAYS_FULL = [
   'Domingo',
 ] as const;
 
+export const MONTHS_SHORT = [
+  'Jan',
+  'Fev',
+  'Mar',
+  'Abr',
+  'Mai',
+  'Jun',
+  'Jul',
+  'Ago',
+  'Set',
+  'Out',
+  'Nov',
+  'Dez',
+] as const;
+
+export const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
+
 export const MINUTES_PER_DAY = 24 * 60;
+export const DAYS_PER_YEAR = 365;
+export const MINUTES_PER_YEAR = DAYS_PER_YEAR * MINUTES_PER_DAY;
 export const MINUTES_PER_WEEK = 7 * MINUTES_PER_DAY;
 
-// Default start: Monday 07:30 (morning commute building up)
-export const INITIAL_WEEK_MINUTES = 0 * MINUTES_PER_DAY + 7 * 60 + 30;
+// Day 0 of our reference calendar = Jan 1 (Thursday -> dayIndex 3)
+// Start at March 2 (dayOfYear = 31 + 28 + 1 = 60), Monday 07:30
+export const INITIAL_YEAR_MINUTES = 60 * MINUTES_PER_DAY + 7 * 60 + 30;
 
 export interface ParsedClock {
+  dayOfYear: number; // 0..364
+  monthIndex: number; // 0..11
+  monthShort: string;
+  dayOfMonth: number; // 1..31
+  formattedDate: string; // e.g. "02 Mar"
   dayIndex: number; // 0 = Seg ... 6 = Dom
   dayShort: string;
   dayFull: string;
@@ -26,19 +51,45 @@ export interface ParsedClock {
   minute: number;
   formattedTime: string;
   periodLabel: string;
+  seasonLabel: string;
 }
 
-export function parseWeekMinutes(weekMinutes: number): ParsedClock {
+export function getDayOfYearForMonthDay(monthIndex: number, dayOfMonth: number): number {
+  let sum = 0;
+  for (let m = 0; m < monthIndex; m++) sum += MONTH_DAYS[m];
+  const clampedDay = Math.max(1, Math.min(MONTH_DAYS[monthIndex], dayOfMonth));
+  return sum + (clampedDay - 1);
+}
+
+export function parseYearMinutes(yearMinutes: number): ParsedClock {
   const normalized =
-    ((Math.floor(weekMinutes) % MINUTES_PER_WEEK) + MINUTES_PER_WEEK) %
-    MINUTES_PER_WEEK;
-  const dayIndex = Math.floor(normalized / MINUTES_PER_DAY);
+    ((Math.floor(yearMinutes) % MINUTES_PER_YEAR) + MINUTES_PER_YEAR) %
+    MINUTES_PER_YEAR;
+  const dayOfYear = Math.floor(normalized / MINUTES_PER_DAY);
   const dayMin = normalized % MINUTES_PER_DAY;
   const hour = Math.floor(dayMin / 60);
   const minute = dayMin % 60;
+
+  let remaining = dayOfYear;
+  let monthIndex = 0;
+  while (monthIndex < 11 && remaining >= MONTH_DAYS[monthIndex]) {
+    remaining -= MONTH_DAYS[monthIndex];
+    monthIndex += 1;
+  }
+  const dayOfMonth = remaining + 1;
+  const monthShort = MONTHS_SHORT[monthIndex];
+  const formattedDate = `${String(dayOfMonth).padStart(2, '0')} ${monthShort}`;
+
+  // Offset +3 so dayOfYear 60 (02 Mar) is Monday (dayIndex 0)
+  const dayIndex = (dayOfYear + 3) % 7;
   const formattedTime = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 
   return {
+    dayOfYear,
+    monthIndex,
+    monthShort,
+    dayOfMonth,
+    formattedDate,
     dayIndex,
     dayShort: WEEKDAYS_SHORT[dayIndex],
     dayFull: WEEKDAYS_FULL[dayIndex],
@@ -46,7 +97,45 @@ export function parseWeekMinutes(weekMinutes: number): ParsedClock {
     minute,
     formattedTime,
     periodLabel: getPeriodLabel(dayIndex, hour),
+    seasonLabel: getSeasonLabel(monthIndex),
   };
+}
+
+export function getSeasonLabel(monthIndex: number): string {
+  if (monthIndex === 0 || monthIndex === 6) return 'Férias Escolares';
+  if (monthIndex === 11) return 'Compras de Fim de Ano';
+  if (monthIndex === 1) return 'Retorno / Carnaval';
+  return 'Período Regular';
+}
+
+export function getMonthSeasonalFactor(monthIndex: number): number {
+  // Jan & Jul school holidays slightly lower commuter peak; Dec retail raises overall volume
+  if (monthIndex === 0) return 0.86;
+  if (monthIndex === 6) return 0.89;
+  if (monthIndex === 11) return 1.14;
+  if (monthIndex === 1) return 0.94;
+  return 1.0;
+}
+
+export function getPoiSeasonalFactor(category: PoiCategory, monthIndex: number): number {
+  if (category === 'school') {
+    if (monthIndex === 0 || monthIndex === 6) return 0.35; // Férias escolares
+    return 1.05;
+  }
+  if (category === 'mall' || category === 'shop') {
+    if (monthIndex === 11) return 1.38; // Natal / Dezembro
+    if (monthIndex === 0) return 0.92;
+    return 1.0;
+  }
+  if (category === 'park' || category === 'recreation') {
+    if (monthIndex === 0 || monthIndex === 6 || monthIndex === 11) return 1.25;
+    return 1.0;
+  }
+  if (category === 'airport') {
+    if (monthIndex === 0 || monthIndex === 6 || monthIndex === 11) return 1.28;
+    return 1.0;
+  }
+  return 1.0;
 }
 
 export function getPeriodLabel(dayIndex: number, hour: number): string {
@@ -79,20 +168,22 @@ const SUNDAY_CURVE = [
 const DAY_VOLUME_FACTOR = [1.0, 1.02, 1.04, 1.03, 1.08, 0.74, 0.48];
 
 /**
- * Returns a demand multiplier for a given day (0..6) and hour (0..23),
- * optionally weighted by the nearest urban pole category (e.g. university vs leisure vs airport).
+ * Returns a demand multiplier for a given day (0..6), hour (0..23), and month (0..11),
+ * weighted by the nearest urban pole category.
  */
 export function getTimeDemandMultiplier(
   dayIndex: number,
   hour: number,
   city: CityPreset,
-  station?: Station
+  station?: Station,
+  monthIndex = 2
 ): number {
   const h = ((Math.floor(hour) % 24) + 24) % 24;
   const d = ((Math.floor(dayIndex) % 7) + 7) % 7;
 
   const baseCurve =
     d === 6 ? SUNDAY_CURVE[h] : d === 5 ? SATURDAY_CURVE[h] : WEEKDAY_CURVE[h];
+  const monthFactor = getMonthSeasonalFactor(monthIndex);
 
   let poleFactor = 1.0;
   if (station && city.poles.length > 0) {
@@ -109,33 +200,37 @@ export function getTimeDemandMultiplier(
     if (minDist <= 4.5) {
       const isWeekend = d >= 5;
       if (nearestPole.category === 'universidade') {
-        poleFactor = isWeekend ? 0.52 : h >= 7 && h <= 21 ? 1.18 : 0.75;
+        const vac = monthIndex === 0 || monthIndex === 6 ? 0.55 : 1.0;
+        poleFactor = (isWeekend ? 0.52 : h >= 7 && h <= 21 ? 1.18 : 0.75) * vac;
       } else if (nearestPole.category === 'centro') {
         poleFactor = isWeekend ? 0.72 : h >= 8 && h <= 18 ? 1.15 : 0.85;
       } else if (nearestPole.category === 'aeroporto') {
-        poleFactor = h >= 5 && h <= 23 ? 1.05 : 0.65;
+        const holiday = monthIndex === 0 || monthIndex === 6 || monthIndex === 11 ? 1.25 : 1.0;
+        poleFactor = (h >= 5 && h <= 23 ? 1.05 : 0.65) * holiday;
       } else if (nearestPole.category === 'polo') {
-        poleFactor = isWeekend && h >= 10 && h <= 20 ? 1.25 : 1.0;
+        const dec = monthIndex === 11 ? 1.2 : 1.0;
+        poleFactor = (isWeekend && h >= 10 && h <= 20 ? 1.25 : 1.0) * dec;
       }
     }
   }
 
-  return Number((baseCurve * poleFactor).toFixed(3));
+  return Number((baseCurve * monthFactor * poleFactor).toFixed(3));
 }
 
 export function compute24hDemandProfile(
   dayIndex: number,
   city: CityPreset,
-  stations: Station[]
+  stations: Station[],
+  monthIndex = 2
 ): Array<{ hour: number; label: string; factor: number }> {
   const result: Array<{ hour: number; label: string; factor: number }> = [];
   for (let h = 0; h < 24; h++) {
     let sum = 0;
     if (stations.length === 0) {
-      sum = getTimeDemandMultiplier(dayIndex, h, city);
+      sum = getTimeDemandMultiplier(dayIndex, h, city, undefined, monthIndex);
     } else {
       for (const st of stations) {
-        sum += getTimeDemandMultiplier(dayIndex, h, city, st);
+        sum += getTimeDemandMultiplier(dayIndex, h, city, st, monthIndex);
       }
       sum /= stations.length;
     }
@@ -150,15 +245,17 @@ export function compute24hDemandProfile(
 
 export function computeWeeklyDemandProfile(
   city: CityPreset,
-  stations: Station[]
+  stations: Station[],
+  monthIndex = 2
 ): Array<{ dayIndex: number; dayShort: string; relativePct: number }> {
+  const monthFactor = getMonthSeasonalFactor(monthIndex);
   return WEEKDAYS_SHORT.map((dayShort, idx) => {
-    const base = DAY_VOLUME_FACTOR[idx];
+    const base = DAY_VOLUME_FACTOR[idx] * monthFactor;
     let poleBias = 1.0;
     if (stations.length > 0 && city.poles.length > 0) {
       const avg =
         stations.reduce(
-          (acc, st) => acc + getTimeDemandMultiplier(idx, 12, city, st),
+          (acc, st) => acc + getTimeDemandMultiplier(idx, 12, city, st, monthIndex),
           0
         ) / stations.length;
       poleBias = 0.85 + avg * 0.2;

@@ -1933,3 +1933,59 @@ body,
 .mode-btn.span-2 {
   grid-column: span 2;
 }
+
+/* Metrics Modal & Table */
+.modal-card.modal-wide {
+  max-width: 820px;
+}
+
+.metrics-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 8px;
+}
+
+.metrics-kpi-grid .accent {
+  color: #34d399;
+}
+
+.metrics-kpi-grid .amber {
+  color: #fbbf24;
+}
+
+.metrics-table-wrap {
+  overflow-x: auto;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 10px;
+}
+
+.metrics-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.metrics-table th,
+.metrics-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.metrics-table th {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.metrics-table td.pos {
+  color: #34d399;
+  font-weight: 600;
+}
+
+.metrics-table td.neg {
+  color: #fbbf24;
+  font-weight: 600;
+}
