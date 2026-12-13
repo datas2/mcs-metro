@@ -26,10 +26,15 @@ import {
   X,
 } from 'lucide-react';
 import {
+  BUS_VEHICLE_SPECS,
   DEFAULT_TARIFF_CONFIG,
   ELEVATION_SPECS,
   LINE_COLORS,
   LINE_MODE_SPECS,
+  STATION_KIND_SPECS,
+  getMaxFleetPerDirection,
+  getVehicleCapacity,
+  type BusVehicleType,
   type CityPole,
   type CityPreset,
   type GameNetworkSave,
@@ -140,6 +145,7 @@ export default function App() {
   // Tools & active state
   const [tool, setTool] = useState<MapTool>('station');
   const [newStationKind, setNewStationKind] = useState<StationKind>('standard');
+  const [previewMode, setPreviewMode] = useState<LineMode>('metro');
   const [catchmentRadiusMeters, setCatchmentRadiusMeters] =
     useState<CatchmentRadiusMeters>(1000);
   const [activeElevation, setActiveElevation] = useState<TrackElevation>('underground');
@@ -163,6 +169,12 @@ export default function App() {
   const [showCityDossierModal, setShowCityDossierModal] = useState<boolean>(false);
   const [showFinanceModal, setShowFinanceModal] = useState<boolean>(false);
   const [showTimeModal, setShowTimeModal] = useState<boolean>(false);
+  const [openHudPopover, setOpenHudPopover] = useState<
+    'stations' | 'km' | 'fleet' | 'cars' | 'co2' | 'balance' | null
+  >(null);
+  const [connectionHistory, setConnectionHistory] = useState<
+    Array<{ lineId: string; segmentId: string }>
+  >([]);
   const [jumpToWeekMinutes, setJumpToWeekMinutes] = useState<{
     value: number;
     key: number;
@@ -190,6 +202,8 @@ export default function App() {
   const [newLineCode, setNewLineCode] = useState('L1');
   const [newLineMode, setNewLineMode] = useState<LineMode>('metro');
   const [newLineColor, setNewLineColor] = useState(LINE_COLORS[0]);
+  const [newLineWagons, setNewLineWagons] = useState<number>(6);
+  const [newLineBusType, setNewLineBusType] = useState<BusVehicleType>('conventional');
 
   // Station rename input
   const [renameValue, setRenameValue] = useState('');
@@ -285,14 +299,109 @@ export default function App() {
     [lines]
   );
 
-  const totalActiveTrains = useMemo(
+  const fleetByMode = useMemo(() => {
+    const counts: Record<LineMode, number> = {
+      metro: 0,
+      vlt: 0,
+      bus: 0,
+      cable_car: 0,
+    };
+    for (const line of lines) {
+      if (line.segments.length === 0) continue;
+      const qty =
+        line.mode === 'bus' ? line.trainsPerDirection : line.trainsPerDirection * 2;
+      counts[line.mode] += qty;
+    }
+    return counts;
+  }, [lines]);
+
+  const totalFleetCount = useMemo(
     () =>
-      lines.reduce((acc, line) => {
-        if (line.segments.length === 0) return acc;
-        return acc + (line.mode === 'bus' ? line.trainsPerDirection : line.trainsPerDirection * 2);
-      }, 0),
-    [lines]
+      fleetByMode.metro +
+      fleetByMode.vlt +
+      fleetByMode.bus +
+      fleetByMode.cable_car,
+    [fleetByMode]
   );
+
+  const kmByMode = useMemo(() => {
+    const map: Record<LineMode, number> = {
+      metro: 0,
+      vlt: 0,
+      bus: 0,
+      cable_car: 0,
+    };
+    for (const line of lines) {
+      const sum = line.segments.reduce((a, s) => a + s.distanceKm, 0);
+      map[line.mode] += sum;
+    }
+    return map;
+  }, [lines]);
+
+  const stationsBreakdown = useMemo(() => {
+    const byKind = { bus_stop: 0, standard: 0, terminal: 0 };
+    const byMode: Record<LineMode, Set<string>> = {
+      metro: new Set(),
+      vlt: new Set(),
+      bus: new Set(),
+      cable_car: new Set(),
+    };
+    for (const st of stations) {
+      byKind[st.kind ?? 'standard'] += 1;
+    }
+    for (const line of lines) {
+      if (line.segments.length === 0) continue;
+      for (const sid of line.stationIds) {
+        byMode[line.mode].add(sid);
+      }
+    }
+    return {
+      byKind,
+      byMode: {
+        metro: byMode.metro.size,
+        vlt: byMode.vlt.size,
+        bus: byMode.bus.size,
+        cable_car: byMode.cable_car.size,
+      },
+    };
+  }, [stations, lines]);
+
+  const impactByMode = useMemo(() => {
+    const cars: Record<LineMode, number> = { metro: 0, vlt: 0, bus: 0, cable_car: 0 };
+    const co2Saved: Record<LineMode, number> = { metro: 0, vlt: 0, bus: 0, cable_car: 0 };
+    const co2Cost: Record<LineMode, number> = { metro: 0, vlt: 0, bus: 0, cable_car: 0 };
+    const stationModes = new Map<string, LineMode[]>();
+
+    for (const line of lines) {
+      if (line.segments.length === 0) continue;
+      for (const sid of new Set(line.stationIds)) {
+        const arr = stationModes.get(sid) ?? [];
+        arr.push(line.mode);
+        stationModes.set(sid, arr);
+      }
+    }
+
+    for (const st of stations) {
+      const imp =
+        st.impact ??
+        estimateStationImpact(st.lat, st.lng, currentCity, [], 'underground');
+      const modes = stationModes.get(st.id);
+      const targetModes: LineMode[] =
+        modes && modes.length > 0
+          ? Array.from(new Set(modes))
+          : [st.kind === 'bus_stop' ? 'bus' : 'metro'];
+      const share = 1 / targetModes.length;
+      for (const m of targetModes) {
+        cars[m] += Math.round(imp.carsRemovedPerDay * share);
+        co2Saved[m] += Math.round(imp.annualCo2SavedTons * share);
+        co2Cost[m] += Math.round(imp.constructionCo2Tons * share);
+      }
+    }
+    return { cars, co2Saved, co2Cost };
+  }, [stations, lines, currentCity]);
+
+  const effectivePreviewMode: LineMode =
+    newStationKind === 'bus_stop' ? 'bus' : previewMode;
 
   const hoverImpact = useMemo(() => {
     if (tool !== 'station' || !hoverCoords) return null;
@@ -301,10 +410,25 @@ export default function App() {
       hoverCoords.lng,
       currentCity,
       stations,
-      activeElevation,
-      catchmentRadiusMeters
+      effectivePreviewMode === 'bus'
+        ? 'street'
+        : effectivePreviewMode === 'cable_car'
+          ? 'aerial'
+          : activeElevation,
+      catchmentRadiusMeters,
+      effectivePreviewMode,
+      newStationKind
     );
-  }, [tool, hoverCoords, currentCity, stations, activeElevation, catchmentRadiusMeters]);
+  }, [
+    tool,
+    hoverCoords,
+    currentCity,
+    stations,
+    activeElevation,
+    catchmentRadiusMeters,
+    effectivePreviewMode,
+    newStationKind,
+  ]);
 
   const networkImpact = useMemo(() => {
     return stations.reduce(
@@ -386,28 +510,44 @@ export default function App() {
 
   const handleAddStation = useCallback(
     (lat: number, lng: number) => {
-      const isTerminal = newStationKind === 'terminal';
-      const stationCost = isTerminal ? 42 : 18;
+      const kindSpec = STATION_KIND_SPECS[newStationKind];
+      const stationCost = kindSpec.costMillions;
       if (budgetMillions < stationCost) {
         showToast(
-          `Orçamento insuficiente para construir ${isTerminal ? 'Terminal Centralizador' : 'nova estação'} (R$ ${stationCost},0 mi).`
+          `Orçamento insuficiente para construir ${kindSpec.label} (R$ ${stationCost},0 mi).`
         );
         return;
       }
+
+      const elevForImpact: TrackElevation =
+        effectivePreviewMode === 'bus'
+          ? 'street'
+          : effectivePreviewMode === 'cable_car'
+            ? 'aerial'
+            : activeElevation;
 
       const impact = estimateStationImpact(
         lat,
         lng,
         currentCity,
         stations,
-        activeElevation,
-        catchmentRadiusMeters
+        elevForImpact,
+        catchmentRadiusMeters,
+        effectivePreviewMode,
+        newStationKind
       );
 
       const nextNum = stations.length + 1;
+      const defaultName =
+        newStationKind === 'terminal'
+          ? `Terminal ${nextNum}`
+          : newStationKind === 'bus_stop'
+            ? `Ponto ${nextNum}`
+            : `Estação ${nextNum}`;
+
       const newStation: Station = {
         id: createId('st'),
-        name: isTerminal ? `Terminal ${nextNum}` : `Estação ${nextNum}`,
+        name: defaultName,
         lat,
         lng,
         kind: newStationKind,
@@ -419,7 +559,7 @@ export default function App() {
       setBudgetMillions((prev) => Number((prev - stationCost).toFixed(1)));
       setSelectedStationId(newStation.id);
       showToast(
-        `${newStation.name} criada (-R$ ${stationCost} mi • ${formatCompactNumber(impact.carsRemovedPerDay)} carros/dia fora das ruas)`
+        `${newStation.name} criado (-R$ ${stationCost} mi • ${formatCompactNumber(impact.carsRemovedPerDay)} carros/dia fora das ruas)`
       );
 
       // Silently enrich station with real-world OSM POIs in the background
@@ -445,6 +585,7 @@ export default function App() {
       budgetMillions,
       stations,
       newStationKind,
+      effectivePreviewMode,
       currentCity,
       activeElevation,
       catchmentRadiusMeters,
@@ -540,6 +681,8 @@ export default function App() {
       stationIds: [],
       segments: [],
       trainsPerDirection: 1,
+      wagons: newLineMode === 'bus' ? undefined : newLineWagons,
+      busType: newLineMode === 'bus' ? newLineBusType : undefined,
     };
     setLines([autoLine]);
     setActiveLineId(autoLine.id);
@@ -556,6 +699,27 @@ export default function App() {
 
       const targetLine = ensureLineExistsOrOpenModal();
       if (!targetLine) return;
+
+      // Enforce compatibility between StationKind and LineMode
+      const fromKind = fromStation.kind ?? 'standard';
+      const toKind = toStation.kind ?? 'standard';
+      if (
+        !STATION_KIND_SPECS[fromKind].allowedModes.includes(targetLine.mode) ||
+        !STATION_KIND_SPECS[toKind].allowedModes.includes(targetLine.mode)
+      ) {
+        const badStation = !STATION_KIND_SPECS[fromKind].allowedModes.includes(
+          targetLine.mode
+        )
+          ? fromStation
+          : toStation;
+        const badKind = badStation.kind ?? 'standard';
+        showToast(
+          badKind === 'bus_stop'
+            ? `${badStation.name} é um Ponto de Ônibus (exclusivo para Ônibus/BRT).`
+            : `${badStation.name} é uma Estação de trilhos/cabos. Use um Ponto de Ônibus ou promova a Terminal Centralizador.`
+        );
+        return;
+      }
 
       // For unidirectional bus lines, allow opposite direction (B -> A) on the same street!
       const alreadyConnected = targetLine.segments.some((seg) =>
@@ -669,6 +833,29 @@ export default function App() {
       );
 
       setBudgetMillions((prev) => Number((prev - costMillions).toFixed(1)));
+      setConnectionHistory((prev) => [
+        ...prev,
+        { lineId: targetLine.id, segmentId: newSegment.id },
+      ]);
+      // Recompute connected stations' impact using the actual line mode & elevation
+      setStations((prev) =>
+        prev.map((s) => {
+          if (s.id !== fromId && s.id !== toId) return s;
+          return {
+            ...s,
+            impact: estimateStationImpact(
+              s.lat,
+              s.lng,
+              currentCity,
+              prev.filter((o) => o.id !== s.id),
+              elevation,
+              catchmentRadiusMeters,
+              targetLine.mode,
+              s.kind ?? 'standard'
+            ),
+          };
+        })
+      );
       const closedLoopNow =
         targetLine.mode === 'bus' &&
         updatedStationIds.length >= 3 &&
@@ -719,7 +906,9 @@ export default function App() {
     setStations((prev) => prev.filter((s) => s.id !== stationId));
     if (selectedStationId === stationId) setSelectedStationId(null);
     if (connectFromStationId === stationId) setConnectFromStationId(null);
-    setBudgetMillions((prev) => Number((prev + 12).toFixed(1)));
+    const st = stations.find((s) => s.id === stationId);
+    const refund = STATION_KIND_SPECS[st?.kind ?? 'standard'].refundMillions;
+    setBudgetMillions((prev) => Number((prev + refund).toFixed(1)));
   };
 
   const handleCreateLine = (e: React.FormEvent) => {
@@ -736,6 +925,8 @@ export default function App() {
       stationIds: [],
       segments: [],
       trainsPerDirection: 1,
+      wagons: newLineMode === 'bus' ? undefined : newLineWagons,
+      busType: newLineMode === 'bus' ? newLineBusType : undefined,
     };
     setLines((prev) => [...prev, created]);
     setActiveLineId(created.id);
@@ -769,8 +960,79 @@ export default function App() {
       )
     );
     setBudgetMillions((prev) => Number((prev + removed.costMillions * 0.8).toFixed(1)));
+    setConnectionHistory((prev) =>
+      prev.filter((item) => item.segmentId !== removed.id)
+    );
     showToast('Último trecho desfeito (reembolso de 80%).');
   };
+
+  const handleGlobalUndoConnection = useCallback(() => {
+    if (connectionHistory.length > 0) {
+      const last = connectionHistory[connectionHistory.length - 1];
+      const line = lines.find((l) => l.id === last.lineId);
+      if (line && line.segments.some((s) => s.id === last.segmentId)) {
+        const segIdx = line.segments.findIndex((s) => s.id === last.segmentId);
+        const removed = line.segments[segIdx];
+        const remainingSegs = line.segments.filter((s) => s.id !== last.segmentId);
+        const nextStationIds =
+          remainingSegs.length === 0
+            ? []
+            : [remainingSegs[0].fromStationId, ...remainingSegs.map((s) => s.toStationId)];
+
+        setLines((prev) =>
+          prev.map((l) =>
+            l.id === line.id
+              ? { ...l, segments: remainingSegs, stationIds: nextStationIds }
+              : l
+          )
+        );
+        setConnectionHistory((prev) => prev.slice(0, -1));
+        setBudgetMillions((prev) =>
+          Number((prev + removed.costMillions * 0.8).toFixed(1))
+        );
+        setConnectFromStationId(
+          nextStationIds.length > 0
+            ? nextStationIds[nextStationIds.length - 1]
+            : null
+        );
+        showToast(
+          `Conexão desfeita em ${line.code} (Ctrl+Z • reembolso de 80%).`
+        );
+        return;
+      }
+    }
+
+    // Fallback: undo last segment of activeLine if history stack is empty (e.g., loaded save)
+    if (activeLine && activeLine.segments.length > 0) {
+      handleUndoLastSegment(activeLine.id);
+    }
+  }, [connectionHistory, lines, activeLine, showToast]);
+
+  // Ctrl+Z / Cmd+Z shortcut to undo last station connection
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        e.preventDefault();
+        handleGlobalUndoConnection();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleGlobalUndoConnection]);
+
+  // Close HUD breakdown popover when clicking outside
+  useEffect(() => {
+    if (!openHudPopover) return;
+    const onDocClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('.stat-pill-wrap')) return;
+      setOpenHudPopover(null);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [openHudPopover]);
 
   const handleDeleteLine = (lineId: string) => {
     const line = lines.find((l) => l.id === lineId);
@@ -815,9 +1077,19 @@ export default function App() {
     setLines((prev) =>
       prev.map((l) => {
         if (l.id !== lineId) return l;
-        const next = Math.max(1, Math.min(6, l.trainsPerDirection + delta));
+        const maxPerDir = getMaxFleetPerDirection(l);
+        const next = Math.max(1, Math.min(maxPerDir, l.trainsPerDirection + delta));
         return { ...l, trainsPerDirection: next };
       })
+    );
+  };
+
+  const handleUpdateLineComposition = (
+    lineId: string,
+    patch: { wagons?: number; busType?: BusVehicleType }
+  ) => {
+    setLines((prev) =>
+      prev.map((l) => (l.id === lineId ? { ...l, ...patch } : l))
     );
   };
 
@@ -980,49 +1252,207 @@ export default function App() {
         </div>
 
         <div className="hud-stats">
-          <div className="stat-pill">
+          <button
+            className="stat-pill is-clickable"
+            onClick={() => setShowFinanceModal(true)}
+            title="Abrir Central Financeira"
+          >
             <span className="stat-label">Orçamento</span>
             <span className="stat-val accent">{formatCurrencyMillions(budgetMillions)}</span>
-          </div>
-          <div className="stat-pill">
-            <span className="stat-label">Estações</span>
-            <span className="stat-val">{stations.length}</span>
-          </div>
-          <div className="stat-pill">
-            <span className="stat-label">Extensão</span>
-            <span className="stat-val">{totalKm.toFixed(1)} km</span>
-          </div>
-          <div className="stat-pill">
-            <span className="stat-label">Trens (⇄)</span>
-            <span className="stat-val">{totalActiveTrains}</span>
-          </div>
-          <div className="stat-pill" title="Estimativa de carros retirados das ruas por dia">
-            <span className="stat-label">Carros Retirados</span>
-            <span className="stat-val accent-blue">
-              -{formatCompactNumber(networkImpact.carsRemoved)}/dia
-            </span>
-          </div>
-          <div
-            className="stat-pill"
-            title={`CO₂ evitado/ano: ${networkImpact.annualCo2Saved.toLocaleString('pt-BR')} t • Obra: ${networkImpact.constructionCo2.toLocaleString('pt-BR')} t`}
-          >
-            <span className="stat-label">CO₂ Evitado</span>
-            <span className="stat-val accent">
-              -{formatCompactNumber(networkImpact.annualCo2Saved)} t/ano
-            </span>
-          </div>
-          {liveStats && liveStats.economy.totalDailyRiders > 0 && (
-            <div
-              className="stat-pill"
-              title={`Receita: +R$ ${liveStats.economy.revenuePerCycleMillions} mi | Operação: -R$ ${liveStats.economy.operatingCostPerCycleMillions} mi por ciclo`}
+          </button>
+
+          {/* Estações */}
+          <div className="stat-pill-wrap">
+            <button
+              className={`stat-pill is-clickable ${openHudPopover === 'stations' ? 'open' : ''}`}
+              onClick={() =>
+                setOpenHudPopover((p) => (p === 'stations' ? null : 'stations'))
+              }
             >
-              <span className="stat-label">Saldo / Ciclo</span>
-              <span
-                className={`stat-val ${liveStats.economy.netPerCycleMillions >= 0 ? 'accent' : 'amber'}`}
-              >
-                {liveStats.economy.netPerCycleMillions >= 0 ? '+' : ''}
-                R$ {liveStats.economy.netPerCycleMillions.toFixed(1).replace('.', ',')} mi
+              <span className="stat-label">Estações</span>
+              <span className="stat-val">{stations.length}</span>
+            </button>
+            {openHudPopover === 'stations' && (
+              <div className="hud-popover">
+                <div className="hud-popover-title">Pontos por Tipo</div>
+                <div className="hud-popover-row">
+                  <span>Pontos de Ônibus</span>
+                  <strong>{stationsBreakdown.byKind.bus_stop}</strong>
+                </div>
+                <div className="hud-popover-row">
+                  <span>Estações</span>
+                  <strong>{stationsBreakdown.byKind.standard}</strong>
+                </div>
+                <div className="hud-popover-row">
+                  <span>Terminais Centralizadores</span>
+                  <strong>{stationsBreakdown.byKind.terminal}</strong>
+                </div>
+                <div className="hud-popover-divider" />
+                <div className="hud-popover-title">Pontos por Modal Atendido</div>
+                {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((m) => (
+                  <div key={m} className="hud-popover-row">
+                    <span>{LINE_MODE_SPECS[m].shortLabel}</span>
+                    <strong>{stationsBreakdown.byMode[m]}</strong>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Extensão */}
+          <div className="stat-pill-wrap">
+            <button
+              className={`stat-pill is-clickable ${openHudPopover === 'km' ? 'open' : ''}`}
+              onClick={() => setOpenHudPopover((p) => (p === 'km' ? null : 'km'))}
+            >
+              <span className="stat-label">Extensão</span>
+              <span className="stat-val">{totalKm.toFixed(1)} km</span>
+            </button>
+            {openHudPopover === 'km' && (
+              <div className="hud-popover">
+                <div className="hud-popover-title">Extensão por Modal</div>
+                {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((m) => (
+                  <div key={m} className="hud-popover-row">
+                    <span>{LINE_MODE_SPECS[m].shortLabel}</span>
+                    <strong>{kmByMode[m].toFixed(1)} km</strong>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Frota Ativa */}
+          <div className="stat-pill-wrap">
+            <button
+              className={`stat-pill is-clickable ${openHudPopover === 'fleet' ? 'open' : ''}`}
+              onClick={() =>
+                setOpenHudPopover((p) => (p === 'fleet' ? null : 'fleet'))
+              }
+            >
+              <span className="stat-label">Frota Ativa</span>
+              <span className="stat-val">{totalFleetCount}</span>
+            </button>
+            {openHudPopover === 'fleet' && (
+              <div className="hud-popover">
+                <div className="hud-popover-title">Veículos em Operação</div>
+                <div className="hud-popover-row">
+                  <span>Trens (Metrô)</span>
+                  <strong>{fleetByMode.metro}</strong>
+                </div>
+                <div className="hud-popover-row">
+                  <span>VLTs</span>
+                  <strong>{fleetByMode.vlt}</strong>
+                </div>
+                <div className="hud-popover-row">
+                  <span>Ônibus</span>
+                  <strong>{fleetByMode.bus}</strong>
+                </div>
+                <div className="hud-popover-row">
+                  <span>Teleféricos</span>
+                  <strong>{fleetByMode.cable_car}</strong>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Carros Retirados */}
+          <div className="stat-pill-wrap">
+            <button
+              className={`stat-pill is-clickable ${openHudPopover === 'cars' ? 'open' : ''}`}
+              onClick={() => setOpenHudPopover((p) => (p === 'cars' ? null : 'cars'))}
+            >
+              <span className="stat-label">Carros Retirados</span>
+              <span className="stat-val accent-blue">
+                -{formatCompactNumber(networkImpact.carsRemoved)}/dia
               </span>
+            </button>
+            {openHudPopover === 'cars' && (
+              <div className="hud-popover">
+                <div className="hud-popover-title">Carros Retirados / Dia</div>
+                {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((m) => (
+                  <div key={m} className="hud-popover-row">
+                    <span>{LINE_MODE_SPECS[m].shortLabel}</span>
+                    <strong>-{formatCompactNumber(impactByMode.cars[m])}</strong>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* CO2 Evitado */}
+          <div className="stat-pill-wrap">
+            <button
+              className={`stat-pill is-clickable ${openHudPopover === 'co2' ? 'open' : ''}`}
+              onClick={() => setOpenHudPopover((p) => (p === 'co2' ? null : 'co2'))}
+            >
+              <span className="stat-label">CO₂ Evitado</span>
+              <span className="stat-val accent">
+                -{formatCompactNumber(networkImpact.annualCo2Saved)} t/ano
+              </span>
+            </button>
+            {openHudPopover === 'co2' && (
+              <div className="hud-popover">
+                <div className="hud-popover-title">CO₂ Evitado / Ano</div>
+                {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((m) => (
+                  <div key={m} className="hud-popover-row">
+                    <span>{LINE_MODE_SPECS[m].shortLabel}</span>
+                    <strong>-{formatCompactNumber(impactByMode.co2Saved[m])} t</strong>
+                  </div>
+                ))}
+                <div className="hud-popover-divider" />
+                <div className="hud-popover-row muted-row">
+                  <span>Custo CO₂ (obras)</span>
+                  <strong>+{formatCompactNumber(networkImpact.constructionCo2)} t</strong>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Saldo / Ciclo */}
+          {liveStats && liveStats.economy.totalDailyRiders > 0 && (
+            <div className="stat-pill-wrap">
+              <button
+                className={`stat-pill is-clickable ${openHudPopover === 'balance' ? 'open' : ''}`}
+                onClick={() =>
+                  setOpenHudPopover((p) => (p === 'balance' ? null : 'balance'))
+                }
+              >
+                <span className="stat-label">Saldo / Ciclo</span>
+                <span
+                  className={`stat-val ${liveStats.economy.netPerCycleMillions >= 0 ? 'accent' : 'amber'}`}
+                >
+                  {liveStats.economy.netPerCycleMillions >= 0 ? '+' : ''}
+                  R$ {liveStats.economy.netPerCycleMillions.toFixed(1).replace('.', ',')} mi
+                </span>
+              </button>
+              {openHudPopover === 'balance' && (
+                <div className="hud-popover hud-popover-wide">
+                  <div className="hud-popover-title">Saldo por Modal (Ciclo)</div>
+                  {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((m) => {
+                    const rev = liveStats.economy.revenueByModeMillions[m] ?? 0;
+                    const cost = liveStats.economy.operatingCostByModeMillions[m] ?? 0;
+                    const net = rev - cost;
+                    return (
+                      <div key={m} className="hud-popover-row">
+                        <span>{LINE_MODE_SPECS[m].shortLabel}</span>
+                        <strong className={net >= 0 ? 'pos' : 'neg'}>
+                          {net >= 0 ? '+' : ''}R$ {net.toFixed(2).replace('.', ',')} mi
+                        </strong>
+                      </div>
+                    );
+                  })}
+                  <div className="hud-popover-divider" />
+                  <button
+                    className="btn btn-xs btn-primary"
+                    onClick={() => {
+                      setOpenHudPopover(null);
+                      setShowFinanceModal(true);
+                    }}
+                  >
+                    Abrir Central Financeira
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1155,20 +1585,51 @@ export default function App() {
             <div className="panel-header-row">
               <span className="panel-title">Tipo de Ponto</span>
             </div>
-            <div className="mode-toggle">
+            <div className="point-kind-grid">
+              <button
+                className={`mode-btn ${newStationKind === 'bus_stop' ? 'active' : ''}`}
+                onClick={() => setNewStationKind('bus_stop')}
+                title="Exclusivo para linhas de Ônibus / BRT"
+              >
+                <strong>Ponto Ônibus</strong>
+                <span className="mode-cap">R$ 2 mi</span>
+              </button>
               <button
                 className={`mode-btn ${newStationKind === 'standard' ? 'active' : ''}`}
                 onClick={() => setNewStationKind('standard')}
+                title="Para Metrô, VLT e Teleférico"
               >
-                Estação (R$ 18 mi)
+                <strong>Estação</strong>
+                <span className="mode-cap">R$ 18 mi</span>
               </button>
               <button
                 className={`mode-btn ${newStationKind === 'terminal' ? 'active' : ''}`}
                 onClick={() => setNewStationKind('terminal')}
+                title="Integra todos os modais"
               >
-                Terminal (R$ 42 mi)
+                <strong>Terminal</strong>
+                <span className="mode-cap">R$ 42 mi</span>
               </button>
             </div>
+
+            {newStationKind !== 'bus_stop' && (
+              <>
+                <div className="panel-header-row">
+                  <span className="panel-title">Modal de Referência (Prévia)</span>
+                </div>
+                <div className="preview-mode-row">
+                  {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((m) => (
+                    <button
+                      key={m}
+                      className={`radius-btn ${effectivePreviewMode === m ? 'active' : ''}`}
+                      onClick={() => setPreviewMode(m)}
+                    >
+                      {LINE_MODE_SPECS[m].shortLabel}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
 
             <div className="panel-header-row">
               <span className="panel-title">Raio de Análise</span>
@@ -1187,13 +1648,18 @@ export default function App() {
 
             <div className="hint-box">
               Passe o mouse no mapa de <strong>{currentCity.name}</strong> para ver o raio de{' '}
-              {formatRadiusLabel(catchmentRadiusMeters)} e clique para criar (R$ 18,0 mi).
+              {formatRadiusLabel(catchmentRadiusMeters)} e clique para criar{' '}
+              <strong>{STATION_KIND_SPECS[newStationKind].label}</strong> (R${' '}
+              {STATION_KIND_SPECS[newStationKind].costMillions} mi).
             </div>
 
             {hoverImpact ? (
               <div className="impact-preview-card">
                 <div className="impact-card-head">
-                  <span>Prévia ({formatRadiusLabel(catchmentRadiusMeters)})</span>
+                  <span>
+                    Prévia • {LINE_MODE_SPECS[effectivePreviewMode].shortLabel} (
+                    {formatRadiusLabel(catchmentRadiusMeters)})
+                  </span>
                   {hoverImpact.overlapPct > 35 && (
                     <span className="overlap-warn">
                       {hoverImpact.overlapPct}% sobreposição
@@ -1540,41 +2006,140 @@ export default function App() {
                     </div>
                   )}
 
-                  <div className="fleet-row">
-                    <span className="fleet-label">
-                      {line.mode === 'bus' ? (
-                        <>
-                          Sentido único: <strong>{line.trainsPerDirection} ônibus</strong>
-                        </>
-                      ) : (
-                        <>
-                          Frota bi-direcional:{' '}
-                          <strong>{line.trainsPerDirection * 2} veículos</strong> (
-                          {line.trainsPerDirection}/sentido)
-                        </>
-                      )}
-                    </span>
-                    <div className="fleet-controls">
-                      <button
-                        className="btn btn-xs btn-ghost"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleAdjustTrains(line.id, -1);
-                        }}
+                  <div className="line-composition-row">
+                    {line.mode === 'bus' ? (
+                      <select
+                        className="comp-select"
+                        value={line.busType ?? 'conventional'}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) =>
+                          handleUpdateLineComposition(line.id, {
+                            busType: e.target.value as BusVehicleType,
+                          })
+                        }
                       >
-                        -
-                      </button>
-                      <button
-                        className="btn btn-xs btn-ghost"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleAdjustTrains(line.id, 1);
-                        }}
+                        {(Object.keys(BUS_VEHICLE_SPECS) as BusVehicleType[]).map((bt) => (
+                          <option key={bt} value={bt}>
+                            {BUS_VEHICLE_SPECS[bt].label} ({BUS_VEHICLE_SPECS[bt].capacity}{' '}
+                            pax)
+                          </option>
+                        ))}
+                      </select>
+                    ) : line.mode === 'cable_car' ? (
+                      <select
+                        className="comp-select"
+                        value={line.wagons ?? 2}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) =>
+                          handleUpdateLineComposition(line.id, {
+                            wagons: Number(e.target.value),
+                          })
+                        }
                       >
-                        +
-                      </button>
-                    </div>
+                        <option value={1}>Cabine 8 pax</option>
+                        <option value={2}>Cabine 15 pax</option>
+                        <option value={3}>Cabine Dupla 30 pax</option>
+                      </select>
+                    ) : (
+                      <div className="wagon-stepper" onClick={(e) => e.stopPropagation()}>
+                        <span>
+                          {line.wagons ?? (line.mode === 'metro' ? 6 : 2)} vagões •{' '}
+                          <strong>{getVehicleCapacity(line).toLocaleString('pt-BR')}</strong>{' '}
+                          pax
+                        </span>
+                        <div className="fleet-controls">
+                          <button
+                            className="btn btn-xs btn-ghost"
+                            onClick={() =>
+                              handleUpdateLineComposition(line.id, {
+                                wagons: Math.max(
+                                  line.mode === 'metro' ? 2 : 1,
+                                  (line.wagons ?? (line.mode === 'metro' ? 6 : 2)) - 1
+                                ),
+                              })
+                            }
+                          >
+                            -
+                          </button>
+                          <button
+                            className="btn btn-xs btn-ghost"
+                            onClick={() =>
+                              handleUpdateLineComposition(line.id, {
+                                wagons: Math.min(
+                                  line.mode === 'metro' ? 8 : 4,
+                                  (line.wagons ?? (line.mode === 'metro' ? 6 : 2)) + 1
+                                ),
+                              })
+                            }
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
+
+                  {(() => {
+                    const maxPerDir = getMaxFleetPerDirection(line);
+                    return (
+                      <div className="fleet-row">
+                        <span className="fleet-label">
+                          {line.mode === 'bus' ? (
+                            <>
+                              Frota: <strong>{line.trainsPerDirection}/{maxPerDir}</strong>{' '}
+                              ônibus
+                            </>
+                          ) : (
+                            <>
+                              Frota:{' '}
+                              <strong>
+                                {line.trainsPerDirection * 2}/{maxPerDir * 2}
+                              </strong>{' '}
+                              ({line.trainsPerDirection}/sent.)
+                            </>
+                          )}
+                        </span>
+                        <div className="fleet-controls">
+                          <button
+                            className="btn btn-xs btn-ghost"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleAdjustTrains(line.id, -5);
+                            }}
+                          >
+                            -5
+                          </button>
+                          <button
+                            className="btn btn-xs btn-ghost"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleAdjustTrains(line.id, -1);
+                            }}
+                          >
+                            -1
+                          </button>
+                          <button
+                            className="btn btn-xs btn-ghost"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleAdjustTrains(line.id, 1);
+                            }}
+                          >
+                            +1
+                          </button>
+                          <button
+                            className="btn btn-xs btn-ghost"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleAdjustTrains(line.id, 5);
+                            }}
+                          >
+                            +5
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })}
@@ -2225,6 +2790,9 @@ export default function App() {
                           setNewLineMode(modeKey);
                           setNewLineCode(`${spec.defaultPrefix}${lines.length + 1}`);
                           setNewLineName(`${spec.shortLabel} ${lines.length + 1}`);
+                          if (modeKey === 'metro') setNewLineWagons(6);
+                          else if (modeKey === 'vlt') setNewLineWagons(2);
+                          else if (modeKey === 'cable_car') setNewLineWagons(2);
                         }}
                       >
                         <strong>{spec.shortLabel}</strong>
@@ -2257,6 +2825,58 @@ export default function App() {
                   />
                 </label>
               </div>
+
+              <label className="form-label">
+                {newLineMode === 'bus'
+                  ? 'Tipo de Ônibus'
+                  : newLineMode === 'cable_car'
+                    ? 'Capacidade da Cabine'
+                    : `Quantidade de Vagões (${newLineWagons} vagões • ${getVehicleCapacity({ mode: newLineMode, wagons: newLineWagons, busType: newLineBusType }).toLocaleString('pt-BR')} pax)`}
+                {newLineMode === 'bus' ? (
+                  <div className="mode-grid-4">
+                    {(Object.keys(BUS_VEHICLE_SPECS) as BusVehicleType[]).map((bt) => {
+                      const bSpec = BUS_VEHICLE_SPECS[bt];
+                      return (
+                        <button
+                          key={bt}
+                          type="button"
+                          className={`mode-btn ${newLineBusType === bt ? 'active' : ''}`}
+                          onClick={() => setNewLineBusType(bt)}
+                        >
+                          <strong>{bSpec.label}</strong>
+                          <span className="mode-cap">{bSpec.capacity} pax</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : newLineMode === 'cable_car' ? (
+                  <div className="mode-toggle">
+                    {[
+                      { v: 1, label: '8 pax' },
+                      { v: 2, label: '15 pax' },
+                      { v: 3, label: 'Dupla 30 pax' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.v}
+                        type="button"
+                        className={`mode-btn ${newLineWagons === opt.v ? 'active' : ''}`}
+                        onClick={() => setNewLineWagons(opt.v)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <input
+                    type="range"
+                    min={newLineMode === 'metro' ? 2 : 1}
+                    max={newLineMode === 'metro' ? 8 : 4}
+                    step={1}
+                    value={newLineWagons}
+                    onChange={(e) => setNewLineWagons(Number(e.target.value))}
+                  />
+                )}
+              </label>
 
               <label className="form-label">
                 Cor da Linha

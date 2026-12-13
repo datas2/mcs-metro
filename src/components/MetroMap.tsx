@@ -505,6 +505,7 @@ export function MetroMap({
       const modes = Array.from(stationModes.get(station.id) ?? []);
       const isHub = colors.length > 1;
       const isTerminal = station.kind === 'terminal';
+      const isBusStop = station.kind === 'bus_stop';
       const isOrigin = station.id === connectFromStationId;
       const isSelected = station.id === selectedStationId;
 
@@ -512,7 +513,7 @@ export function MetroMap({
         ? '#f59e0b'
         : isSelected
           ? '#38bdf8'
-          : colors[0] ?? '#334155';
+          : colors[0] ?? (isBusStop ? '#64748b' : '#334155');
 
       const modesTag =
         modes.length > 0
@@ -522,8 +523,8 @@ export function MetroMap({
           : '';
 
       const iconHtml = `
-        <div class="station-pin ${isHub ? 'is-hub' : ''} ${isTerminal ? 'is-terminal' : ''} ${isOrigin ? 'is-origin' : ''} ${isSelected ? 'is-selected' : ''}" style="--ring-color: ${ringColor}">
-          <span class="station-dot">${isTerminal ? 'T' : ''}</span>
+        <div class="station-pin ${isHub ? 'is-hub' : ''} ${isTerminal ? 'is-terminal' : ''} ${isBusStop ? 'is-bus-stop' : ''} ${isOrigin ? 'is-origin' : ''} ${isSelected ? 'is-selected' : ''}" style="--ring-color: ${ringColor}">
+          <span class="station-dot">${isTerminal ? 'T' : isBusStop ? 'B' : ''}</span>
           <span class="station-queue-badge" style="display:none">0</span>
           <span class="station-label">${isTerminal ? '⇄ ' : ''}${station.name}${modesTag ? ` · ${modesTag}` : ''}</span>
         </div>
@@ -675,7 +676,7 @@ export function MetroMap({
           if (!marker) {
             const icon = L.divIcon({
               className: 'train-div-icon',
-              html: `<div class="train-badge ${train.elevation} ${train.isDwelling ? 'dwelling' : ''}" style="background:${train.lineColor}">
+              html: `<div class="train-badge ${train.elevation} ${train.isDwelling ? 'dwelling' : ''} ${train.isCompact ? 'compact' : ''}" style="background:${train.lineColor}">
                 <span class="train-code">${train.lineCode}</span>
                 <span class="train-arrow" style="transform: rotate(${Math.round(train.bearing - 90)}deg)">➤</span>
               </div>`,
@@ -698,7 +699,7 @@ export function MetroMap({
               const badge = el.querySelector('.train-badge') as HTMLElement | null;
               const arrow = el.querySelector('.train-arrow') as HTMLElement | null;
               if (badge) {
-                badge.className = `train-badge ${train.elevation} ${train.isDwelling ? 'dwelling' : ''}`;
+                badge.className = `train-badge ${train.elevation} ${train.isDwelling ? 'dwelling' : ''} ${train.isCompact ? 'compact' : ''}`;
                 badge.style.background = train.lineColor;
               }
               if (arrow) {

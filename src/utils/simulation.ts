@@ -1,7 +1,8 @@
 import {
   DEFAULT_TARIFF_CONFIG,
   ELEVATION_SPECS,
-  LINE_MODE_SPECS,
+  getVehicleCapacity,
+  getVehicleOperatingCostMillions,
   type CityPreset,
   type LineMode,
   type Station,
@@ -30,6 +31,7 @@ export interface ActiveTrain {
   nextStationName: string;
   elevation: TrackElevation;
   isDwelling: boolean;
+  isCompact: boolean;
   lat: number;
   lng: number;
   bearing: number;
@@ -59,6 +61,7 @@ export interface EconomySnapshot {
   netPerCycleMillions: number;
   totalDailyRiders: number;
   revenueByModeMillions: Record<LineMode, number>;
+  operatingCostByModeMillions: Record<LineMode, number>;
 }
 
 export interface SimulationSnapshot {
@@ -125,6 +128,12 @@ export function computeSimulationSnapshot(
   let totalTicketRevenuePerCycle = 0;
   let totalTerminalIntegrationBonus = 0;
   const revenueByModeMillions: Record<LineMode, number> = {
+    metro: 0,
+    vlt: 0,
+    bus: 0,
+    cable_car: 0,
+  };
+  const operatingCostByModeMillions: Record<LineMode, number> = {
     metro: 0,
     vlt: 0,
     bus: 0,
@@ -301,15 +310,19 @@ export function computeSimulationSnapshot(
       Math.round(((peakHourRiders * avgTripMinutes) / 60) * wave)
     );
 
-    const trainCapacity = LINE_MODE_SPECS[line.mode].trainCapacity;
+    const trainCapacity = getVehicleCapacity(line);
     const totalLineCapacity = totalTrains * trainCapacity;
     const occupancyPct = Math.min(
       140,
       Math.max(4, Math.round((activeRiders / totalLineCapacity) * 100))
     );
 
-    totalOperatingCostPerCycle +=
-      totalTrains * LINE_MODE_SPECS[line.mode].operatingCostPerVehicleMillions;
+    const lineOpCost =
+      totalTrains * getVehicleOperatingCostMillions(line);
+    totalOperatingCostPerCycle += lineOpCost;
+    operatingCostByModeMillions[line.mode] = Number(
+      (operatingCostByModeMillions[line.mode] + lineOpCost).toFixed(2)
+    );
 
     lineStats[line.id] = {
       lineId: line.id,
@@ -360,6 +373,7 @@ export function computeSimulationSnapshot(
         nextStationName: chosenHop.to.name,
         elevation: chosenHop.elevation,
         isDwelling,
+        isCompact: totalTrains > 12,
         lat: pos.lat,
         lng: pos.lng,
         bearing,
@@ -440,6 +454,7 @@ export function computeSimulationSnapshot(
       netPerCycleMillions,
       totalDailyRiders,
       revenueByModeMillions,
+      operatingCostByModeMillions,
     },
   };
 }

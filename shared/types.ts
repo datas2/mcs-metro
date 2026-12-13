@@ -1,6 +1,38 @@
 export type TrackElevation = 'underground' | 'street' | 'elevated' | 'aerial';
 export type LineMode = 'metro' | 'vlt' | 'bus' | 'cable_car';
-export type StationKind = 'standard' | 'terminal';
+export type StationKind = 'bus_stop' | 'standard' | 'terminal';
+
+export interface StationKindSpec {
+  id: StationKind;
+  label: string;
+  costMillions: number;
+  refundMillions: number;
+  allowedModes: LineMode[];
+}
+
+export const STATION_KIND_SPECS: Record<StationKind, StationKindSpec> = {
+  bus_stop: {
+    id: 'bus_stop',
+    label: 'Ponto de Ônibus',
+    costMillions: 2,
+    refundMillions: 1.5,
+    allowedModes: ['bus'],
+  },
+  standard: {
+    id: 'standard',
+    label: 'Estação',
+    costMillions: 18,
+    refundMillions: 12,
+    allowedModes: ['metro', 'vlt', 'cable_car'],
+  },
+  terminal: {
+    id: 'terminal',
+    label: 'Terminal Centralizador',
+    costMillions: 42,
+    refundMillions: 28,
+    allowedModes: ['metro', 'vlt', 'bus', 'cable_car'],
+  },
+};
 
 export interface CityPole {
   id: string;
@@ -86,6 +118,42 @@ export interface LineSegment {
   costMillions: number;
 }
 
+export type BusVehicleType = 'micro' | 'conventional' | 'biarticulated' | 'brt';
+
+export interface BusVehicleSpec {
+  id: BusVehicleType;
+  label: string;
+  capacity: number;
+  operatingCostMultiplier: number;
+}
+
+export const BUS_VEHICLE_SPECS: Record<BusVehicleType, BusVehicleSpec> = {
+  micro: {
+    id: 'micro',
+    label: 'Micro-ônibus',
+    capacity: 45,
+    operatingCostMultiplier: 0.55,
+  },
+  conventional: {
+    id: 'conventional',
+    label: 'Convencional',
+    capacity: 95,
+    operatingCostMultiplier: 0.85,
+  },
+  biarticulated: {
+    id: 'biarticulated',
+    label: 'Bi-articulado',
+    capacity: 220,
+    operatingCostMultiplier: 1.35,
+  },
+  brt: {
+    id: 'brt',
+    label: 'BRT Expresso',
+    capacity: 280,
+    operatingCostMultiplier: 1.65,
+  },
+};
+
 export interface TransitLine {
   id: string;
   name: string;
@@ -95,6 +163,62 @@ export interface TransitLine {
   stationIds: string[];
   segments: LineSegment[];
   trainsPerDirection: number;
+  wagons?: number; // 2..8 for metro, 1..4 for vlt, 1..3 for cable_car (8/15/30 pax)
+  busType?: BusVehicleType;
+}
+
+export function getVehicleCapacity(line: Pick<TransitLine, 'mode' | 'wagons' | 'busType'>): number {
+  if (line.mode === 'metro') {
+    const w = Math.max(2, Math.min(8, line.wagons ?? 6));
+    return w * 200; // 400..1600 pax
+  }
+  if (line.mode === 'vlt') {
+    const w = Math.max(1, Math.min(4, line.wagons ?? 2));
+    return w * 140; // 140..560 pax
+  }
+  if (line.mode === 'bus') {
+    const b = line.busType ?? 'conventional';
+    return BUS_VEHICLE_SPECS[b].capacity;
+  }
+  // cable_car: 1 = 8 pax, 2 = 15 pax, 3 = 30 pax
+  const c = Math.max(1, Math.min(3, line.wagons ?? 2));
+  return c === 1 ? 8 : c === 2 ? 15 : 30;
+}
+
+export function getVehicleOperatingCostMillions(
+  line: Pick<TransitLine, 'mode' | 'wagons' | 'busType'>
+): number {
+  const base = LINE_MODE_SPECS[line.mode].operatingCostPerVehicleMillions;
+  if (line.mode === 'metro') {
+    const w = Math.max(2, Math.min(8, line.wagons ?? 6));
+    return Number((base * (0.45 + (w / 6) * 0.55)).toFixed(2));
+  }
+  if (line.mode === 'vlt') {
+    const w = Math.max(1, Math.min(4, line.wagons ?? 2));
+    return Number((base * (0.6 + (w / 2) * 0.4)).toFixed(2));
+  }
+  if (line.mode === 'bus') {
+    const b = line.busType ?? 'conventional';
+    return Number((base * BUS_VEHICLE_SPECS[b].operatingCostMultiplier).toFixed(2));
+  }
+  const c = Math.max(1, Math.min(3, line.wagons ?? 2));
+  return Number((base * (c === 1 ? 0.75 : c === 2 ? 1.0 : 1.45)).toFixed(2));
+}
+
+export function getMaxFleetPerDirection(line: TransitLine): number {
+  const lineKm = line.segments.reduce((acc, s) => acc + s.distanceKm, 0);
+  const stationCount = Math.max(2, new Set(line.stationIds).size);
+  if (line.mode === 'cable_car') {
+    return Math.max(8, Math.min(60, Math.round(6 + lineKm * 6 + stationCount * 2)));
+  }
+  if (line.mode === 'bus') {
+    return Math.max(8, Math.min(60, Math.round(5 + lineKm * 3.5 + stationCount * 2)));
+  }
+  if (line.mode === 'vlt') {
+    return Math.max(6, Math.min(40, Math.round(4 + lineKm * 2.5 + stationCount * 1.5)));
+  }
+  // metro
+  return Math.max(6, Math.min(35, Math.round(3 + lineKm * 2.0 + stationCount * 1.4)));
 }
 
 export type TariffPricingMode = 'unified' | 'per_mode';

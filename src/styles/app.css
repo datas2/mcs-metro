@@ -1683,3 +1683,166 @@ body,
   font-size: 10px;
   color: var(--text-muted);
 }
+
+/* Bus Stop Pin, Frota Ativa Breakdown & Point Kind Selector */
+.station-pin.is-bus-stop .station-dot {
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  background: #1e293b;
+  color: #f8fafc;
+  font-size: 8px;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  border: 2.5px solid var(--ring-color, #64748b);
+}
+
+.fleet-hud-breakdown {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.point-kind-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.point-kind-grid .mode-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 4px;
+  font-size: 11px;
+}
+
+.preview-mode-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+/* Clickable HUD Pills & Anchored Breakdown Popovers */
+.stat-pill-wrap {
+  position: relative;
+}
+
+.stat-pill.is-clickable {
+  cursor: pointer;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.stat-pill.is-clickable:hover,
+.stat-pill.is-clickable.open {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.hud-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  min-width: 205px;
+  z-index: 1500;
+  background: rgba(15, 23, 42, 0.96);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 10px;
+  padding: 10px 12px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.hud-popover-wide {
+  min-width: 230px;
+}
+
+.hud-popover-title {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent);
+  margin-bottom: 2px;
+}
+
+.hud-popover-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: #e2e8f0;
+}
+
+.hud-popover-row strong {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+}
+
+.hud-popover-row strong.pos {
+  color: #34d399;
+}
+
+.hud-popover-row strong.neg {
+  color: #fbbf24;
+}
+
+.hud-popover-row.muted-row {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.hud-popover-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.1);
+  margin: 3px 0;
+}
+
+/* Compact train badges (>12 vehicles) & Line composition controls */
+.train-badge.compact {
+  height: 15px;
+  padding: 0 4px;
+  font-size: 8px;
+  border-width: 1.5px;
+}
+
+.line-composition-row {
+  display: flex;
+  align-items: center;
+}
+
+.comp-select {
+  width: 100%;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 6px;
+  padding: 4px 7px;
+  color: #e2e8f0;
+  font-size: 11px;
+  outline: none;
+}
+
+.wagon-stepper {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #cbd5e1;
+  background: rgba(15, 23, 42, 0.45);
+  padding: 4px 8px;
+  border-radius: 6px;
+}

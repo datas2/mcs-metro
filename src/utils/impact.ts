@@ -1,7 +1,9 @@
 import type {
   CityPreset,
+  LineMode,
   Station,
   StationImpact,
+  StationKind,
   TrackElevation,
 } from '../../shared/types';
 import { haversineDistanceKm } from './geo';
@@ -20,16 +22,38 @@ export function formatRadiusLabel(meters: number): string {
   return meters >= 1000 ? `${meters / 1000} km` : `${meters} m`;
 }
 
+const MODE_RIDERSHIP_MULT: Record<LineMode, number> = {
+  metro: 1.0,
+  vlt: 0.78,
+  bus: 0.56,
+  cable_car: 0.46,
+};
+
+const MODE_CAR_REPLACEMENT_MULT: Record<LineMode, number> = {
+  metro: 1.12,
+  vlt: 0.96,
+  cable_car: 0.78,
+  bus: 0.66,
+};
+
+const MODE_TIME_BONUS_MIN: Record<LineMode, number> = {
+  metro: 6,
+  cable_car: 3,
+  vlt: 1,
+  bus: -3,
+};
+
 export function estimateStationImpact(
   lat: number,
   lng: number,
   city: CityPreset,
   existingStations: Station[],
   elevation: TrackElevation = 'underground',
-  radiusMeters: CatchmentRadiusMeters = 1000
+  radiusMeters: CatchmentRadiusMeters = 1000,
+  mode: LineMode = 'metro',
+  stationKind: StationKind = 'standard'
 ): StationImpact {
   const radiusKm = radiusMeters / 1000;
-  // Area scaling relative to 5 km reference circle, softened slightly so 100m-500m stay readable
   const areaRatio = Math.pow(radiusKm / 5, 1.35);
 
   // 1. Estimate population within configured radius using city poles + urban core falloff
@@ -42,7 +66,8 @@ export function estimateStationImpact(
     if (d <= Math.max(1.2, radiusKm * 1.7)) {
       const weight = Math.exp(-(d * d) / (2 * sigma * sigma));
       polePopulation += pole.populationWeight * 1000 * weight * areaRatio;
-      poleTripAttraction += pole.dailyTripsGenerated * weight * Math.min(0.32, 0.08 + areaRatio * 0.2);
+      poleTripAttraction +=
+        pole.dailyTripsGenerated * weight * Math.min(0.32, 0.08 + areaRatio * 0.2);
     }
   }
 
@@ -57,7 +82,7 @@ export function estimateStationImpact(
 
   const population5km = Math.max(300, Math.round(polePopulation + urbanBackground));
 
-  // 2. Overlap with existing stations based on configured catchment radius (2 * radiusKm)
+  // 2. Overlap with existing stations based on configured catchment radius
   let minStationDistKm = Infinity;
   for (const st of existingStations) {
     const d = haversineDistanceKm({ lat, lng }, st);
@@ -68,35 +93,78 @@ export function estimateStationImpact(
   const overlapPct =
     minStationDistKm === Infinity
       ? 0
-      : Math.min(95, Math.max(0, Math.round((1 - minStationDistKm / overlapDiameterKm) * 100)));
+      : Math.min(
+          95,
+          Math.max(0, Math.round((1 - minStationDistKm / overlapDiameterKm) * 100))
+        );
 
   const effectiveFactor = 1 - (overlapPct * 0.65) / 100;
 
-  // 3. Daily passengers & cars removed from streets
-  const rawPassengers = population5km * 0.068 + poleTripAttraction * 0.35;
-  const dailyPassengers = Math.max(250, Math.round(rawPassengers * effectiveFactor));
+  // 3. Daily passengers & cars removed from streets (adjusted by mode & station kind)
+  const kindMult =
+    stationKind === 'terminal' ? 1.22 : stationKind === 'bus_stop' ? 0.75 : 1.0;
+  const rawPassengers =
+    (population5km * 0.068 + poleTripAttraction * 0.35) *
+    MODE_RIDERSHIP_MULT[mode] *
+    kindMult;
+  const dailyPassengers = Math.max(140, Math.round(rawPassengers * effectiveFactor));
 
   const carShare = (city.profile?.modalSplitCarPct ?? 45) / 100;
   const carsRemovedPerDay = Math.max(
-    60,
-    Math.round((dailyPassengers * carShare * 0.72) / 1.25)
+    35,
+    Math.round(
+      ((dailyPassengers * carShare * 0.72) / 1.25) *
+        MODE_CAR_REPLACEMENT_MULT[mode]
+    )
   );
 
   // 4. Construction CO2 (tCO2e) vs Annual CO2 Saved (tCO2e/year)
-  const constructionCo2Tons =
-    elevation === 'underground' ? 3800 : elevation === 'elevated' ? 2350 : 1450;
+  let constructionCo2Tons: number;
+  if (stationKind === 'bus_stop') {
+    constructionCo2Tons = 45;
+  } else {
+    const baseByModeAndElev =
+      mode === 'cable_car'
+        ? 540
+        : mode === 'bus'
+          ? 240
+          : mode === 'vlt'
+            ? elevation === 'underground'
+              ? 2400
+              : elevation === 'elevated'
+                ? 1550
+                : 680
+            : elevation === 'underground'
+              ? 3800
+              : elevation === 'elevated'
+                ? 2350
+                : 1450;
 
-  // ~8.5 km avg car trip * 2 (round trip) * 0.175 kg CO2/km * 270 days/yr ≈ 0.80 tCO2/car/yr
-  const annualCo2SavedTons = Math.max(250, Math.round(carsRemovedPerDay * 0.8));
+    constructionCo2Tons = Math.round(
+      baseByModeAndElev * (stationKind === 'terminal' ? 1.55 : 1.0)
+    );
+  }
+
+  // ~0.80 tCO2/car/yr avoided; buses have a small operational fuel offset
+  const co2PerCarYear = mode === 'bus' ? 0.64 : 0.82;
+  const annualCo2SavedTons = Math.max(
+    30,
+    Math.round(carsRemovedPerDay * co2PerCarYear)
+  );
 
   const paybackMonths = Math.max(
-    4,
+    1,
     Math.round((constructionCo2Tons / annualCo2SavedTons) * 12)
   );
 
   // 5. Average time saved vs car (minutes per trip)
-  const congestionBonus = Math.round((carShare * 14) + Math.min(8, poleTripAttraction / 18000));
-  const avgTimeSavedMin = Math.max(7, Math.min(26, 7 + congestionBonus));
+  const congestionBonus = Math.round(
+    carShare * 12 + Math.min(8, poleTripAttraction / 18000)
+  );
+  const avgTimeSavedMin = Math.max(
+    3,
+    Math.min(28, 6 + congestionBonus + MODE_TIME_BONUS_MIN[mode])
+  );
 
   return {
     population5km,
