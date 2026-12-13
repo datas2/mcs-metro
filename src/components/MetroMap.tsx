@@ -3,12 +3,16 @@ import L from 'leaflet';
 import {
   ELEVATION_SPECS,
   type CityPole,
+  type CityPreset,
   type Station,
   type TrackElevation,
   type TransitLine,
 } from '../../shared/types';
 import { calculateSegmentCostMillions, haversineDistanceKm } from '../utils/geo';
-import { computeActiveTrains } from '../utils/simulation';
+import {
+  computeSimulationSnapshot,
+  type SimulationSnapshot,
+} from '../utils/simulation';
 
 export type MapTool = 'station' | 'connect' | 'select';
 export type BaseMapStyle = 'tracestrack' | 'opentopomap' | 'osm' | 'positron';
@@ -17,6 +21,7 @@ interface MetroMapProps {
   center: [number, number];
   zoom: number;
   cityKey: string;
+  currentCity: CityPreset;
   baseMapStyle: BaseMapStyle;
   tracestrackKey: string;
   tool: MapTool;
@@ -34,12 +39,14 @@ interface MetroMapProps {
   onStationClick: (stationId: string) => void;
   onViewChange?: (center: [number, number], zoom: number) => void;
   onTileError?: (style: BaseMapStyle) => void;
+  onLiveStatsUpdate?: (snapshot: SimulationSnapshot) => void;
 }
 
 export function MetroMap({
   center,
   zoom,
   cityKey,
+  currentCity,
   baseMapStyle,
   tracestrackKey,
   tool,
@@ -57,6 +64,7 @@ export function MetroMap({
   onStationClick,
   onViewChange,
   onTileError,
+  onLiveStatsUpdate,
 }: MetroMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -66,11 +74,13 @@ export function MetroMap({
   const tracksLayerRef = useRef<L.LayerGroup | null>(null);
   const previewLayerRef = useRef<L.LayerGroup | null>(null);
   const stationsLayerRef = useRef<L.LayerGroup | null>(null);
+  const stationMarkersRef = useRef<Map<string, L.Marker>>(new Map());
   const trainsLayerRef = useRef<L.LayerGroup | null>(null);
   const trainMarkersRef = useRef<Map<string, L.Marker>>(new Map());
 
   // Latest props in refs for event handlers & animation loop
   const propsRef = useRef({
+    currentCity,
     tool,
     activeElevation,
     activeLine,
@@ -84,8 +94,10 @@ export function MetroMap({
     onStationClick,
     onViewChange,
     onTileError,
+    onLiveStatsUpdate,
   });
   propsRef.current = {
+    currentCity,
     tool,
     activeElevation,
     activeLine,
@@ -99,6 +111,7 @@ export function MetroMap({
     onStationClick,
     onViewChange,
     onTileError,
+    onLiveStatsUpdate,
   };
 
   // Initialize Leaflet map once
@@ -295,6 +308,7 @@ export function MetroMap({
 
     tracksLayer.clearLayers();
     stationsLayer.clearLayers();
+    stationMarkersRef.current.clear();
     previewLayer.clearLayers();
 
     const stationsById = new Map<string, Station>();
@@ -415,6 +429,7 @@ export function MetroMap({
       const iconHtml = `
         <div class="station-pin ${isHub ? 'is-hub' : ''} ${isOrigin ? 'is-origin' : ''} ${isSelected ? 'is-selected' : ''}" style="--ring-color: ${ringColor}">
           <span class="station-dot"></span>
+          <span class="station-queue-badge" style="display:none">0</span>
           <span class="station-label">${station.name}</span>
         </div>
       `;
@@ -470,6 +485,7 @@ export function MetroMap({
       }
 
       marker.addTo(stationsLayer);
+      stationMarkersRef.current.set(station.id, marker);
     }
   }, [
     stations,
@@ -480,10 +496,11 @@ export function MetroMap({
     activeElevation,
   ]);
 
-  // Smooth bi-directional train animation loop
+  // Smooth bi-directional train animation loop + real-time station queues & line stats
   useEffect(() => {
     let rafId = 0;
     let lastTs = performance.now();
+    let lastHudSyncTs = 0;
     let simTimeSec = 0;
 
     const tick = (now: number) => {
@@ -491,21 +508,53 @@ export function MetroMap({
       lastTs = now;
 
       const {
+        currentCity: curCity,
         lines: curLines,
         stations: curStations,
         simSpeed: curSpeed,
+        onLiveStatsUpdate: emitStats,
       } = propsRef.current;
 
       if (curSpeed > 0) {
         simTimeSec += dtSec * curSpeed;
       }
 
+      const snapshot = computeSimulationSnapshot(
+        curLines,
+        curStations,
+        simTimeSec,
+        curCity
+      );
+
+      // Update waiting passenger badges on station pins
+      for (const [stationId, marker] of stationMarkersRef.current.entries()) {
+        const queue = snapshot.stationQueues[stationId];
+        const el = marker.getElement();
+        if (!el) continue;
+        const pin = el.querySelector('.station-pin') as HTMLElement | null;
+        const badge = el.querySelector('.station-queue-badge') as HTMLElement | null;
+        if (!pin || !badge) continue;
+
+        if (!queue || queue.waitingCount === 0) {
+          badge.style.display = 'none';
+          pin.classList.remove('queue-high', 'queue-critical');
+        } else {
+          badge.style.display = 'inline-flex';
+          badge.textContent = `${queue.waitingCount}`;
+          badge.className = `station-queue-badge level-${queue.demandLevel}`;
+          pin.classList.toggle('queue-high', queue.demandLevel === 'high');
+          pin.classList.toggle('queue-critical', queue.demandLevel === 'critical');
+        }
+      }
+
+      if (emitStats && now - lastHudSyncTs >= 650) {
+        lastHudSyncTs = now;
+        emitStats(snapshot);
+      }
+
       const trainsLayer = trainsLayerRef.current;
       if (trainsLayer) {
-        const stationsById = new Map<string, Station>();
-        for (const s of curStations) stationsById.set(s.id, s);
-
-        const activeTrains = computeActiveTrains(curLines, stationsById, simTimeSec);
+        const activeTrains = snapshot.trains;
         const activeIds = new Set(activeTrains.map((t) => t.id));
 
         // Remove stale train markers

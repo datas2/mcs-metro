@@ -39,6 +39,7 @@ import {
   haversineDistanceKm,
 } from './utils/geo';
 import { estimateStationImpact, formatCompactNumber } from './utils/impact';
+import type { SimulationSnapshot } from './utils/simulation';
 
 const DEFAULT_CITY: CityPreset = {
   id: 'campinas',
@@ -141,6 +142,7 @@ export default function App() {
   const [savedMaps, setSavedMaps] = useState<GameNetworkSave[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const [hoverCoords, setHoverCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [liveStats, setLiveStats] = useState<SimulationSnapshot | null>(null);
   const [focusTarget, setFocusTarget] = useState<{
     lat: number;
     lng: number;
@@ -243,6 +245,18 @@ export default function App() {
       { carsRemoved: 0, annualCo2Saved: 0, constructionCo2: 0 }
     );
   }, [stations, currentCity]);
+
+  const busiestStations = useMemo(() => {
+    if (!liveStats) return [];
+    return stations
+      .map((st) => ({
+        station: st,
+        queue: liveStats.stationQueues[st.id],
+      }))
+      .filter((item) => item.queue && item.queue.waitingCount > 0)
+      .sort((a, b) => (b.queue?.waitingCount ?? 0) - (a.queue?.waitingCount ?? 0))
+      .slice(0, 3);
+  }, [liveStats, stations]);
 
   const handleStartNewCity = (city: CityPreset) => {
     setCurrentCity(city);
@@ -623,6 +637,7 @@ export default function App() {
         center={mapCenter}
         zoom={mapZoom}
         cityKey={cityKey}
+        currentCity={currentCity}
         baseMapStyle={baseMapStyle}
         tracestrackKey={tracestrackKey}
         tool={tool}
@@ -643,6 +658,7 @@ export default function App() {
           setMapZoom(z);
         }}
         onTileError={handleTileError}
+        onLiveStatsUpdate={setLiveStats}
       />
 
       {/* Top HUD Bar */}
@@ -1099,14 +1115,53 @@ export default function App() {
                   </div>
 
                   {firstSt && lastSt ? (
-                    <div className="line-route-summary">
-                      <span>{firstSt.name}</span>
-                      <ArrowLeftRight size={12} />
-                      <span>{lastSt.name}</span>
-                      <span className="station-count">
-                        ({line.stationIds.length} est.)
-                      </span>
-                    </div>
+                    <>
+                      <div className="line-route-summary">
+                        <span>{firstSt.name}</span>
+                        <ArrowLeftRight size={12} />
+                        <span>{lastSt.name}</span>
+                        <span className="station-count">
+                          ({line.stationIds.length} est.)
+                        </span>
+                      </div>
+
+                      {(() => {
+                        const lStat = liveStats?.lineStats[line.id];
+                        if (!lStat) return null;
+                        const occClass =
+                          lStat.occupancyPct >= 85
+                            ? 'critical'
+                            : lStat.occupancyPct >= 65
+                              ? 'high'
+                              : 'normal';
+                        return (
+                          <div className="line-telemetry">
+                            <div className="telemetry-row">
+                              <span>
+                                <strong>{lStat.activeRiders.toLocaleString('pt-BR')}</strong>{' '}
+                                usando agora ({formatCompactNumber(lStat.dailyRiders)}/dia)
+                              </span>
+                              <span className={`occ-tag ${occClass}`}>
+                                {lStat.occupancyPct}% uso
+                              </span>
+                            </div>
+                            <div className="occ-bar">
+                              <div
+                                className={`occ-bar-fill ${occClass}`}
+                                style={{
+                                  width: `${Math.min(100, lStat.occupancyPct)}%`,
+                                }}
+                              />
+                            </div>
+                            <div className="telemetry-sub">
+                              Tempo médio na linha:{' '}
+                              <strong>~{lStat.avgTripMinutes} min</strong> • Intervalo:{' '}
+                              {lStat.headwayMinutes} min
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </>
                   ) : (
                     <div className="line-route-summary muted">
                       Sem trechos — conecte estações no mapa
@@ -1142,6 +1197,34 @@ export default function App() {
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {busiestStations.length > 0 && (
+          <div className="busiest-section">
+            <div className="panel-title">Maior Fila de Embarque (Agora)</div>
+            <div className="busiest-list">
+              {busiestStations.map(({ station, queue }) => (
+                <button
+                  key={station.id}
+                  className={`busiest-item level-${queue?.demandLevel ?? 'low'}`}
+                  onClick={() => {
+                    setFocusTarget({
+                      lat: station.lat,
+                      lng: station.lng,
+                      label: station.name,
+                      key: Date.now(),
+                    });
+                    setSelectedStationId(station.id);
+                  }}
+                >
+                  <span className="busiest-name">{station.name}</span>
+                  <span className="busiest-count">
+                    {queue?.waitingCount ?? 0} esperando
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
         )}
       </aside>
