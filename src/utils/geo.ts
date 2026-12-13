@@ -1,0 +1,67 @@
+import { ELEVATION_SPECS, type LineMode, type TrackElevation } from '../../shared/types';
+
+const EARTH_RADIUS_KM = 6371;
+
+export function toRad(deg: number): number {
+  return (deg * Math.PI) / 180;
+}
+
+export function haversineDistanceKm(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number }
+): number {
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const lat1 = toRad(a.lat);
+  const lat2 = toRad(b.lat);
+
+  const sinDLat = Math.sin(dLat / 2);
+  const sinDLng = Math.sin(dLng / 2);
+  const h =
+    sinDLat * sinDLat + Math.cos(lat1) * Math.cos(lat2) * sinDLng * sinDLng;
+  return 2 * EARTH_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+export function calculateSegmentCostMillions(
+  distanceKm: number,
+  elevation: TrackElevation,
+  mode: LineMode
+): number {
+  const basePerKm = ELEVATION_SPECS[elevation].costPerKmMillions;
+  const modeMultiplier = mode === 'vlt' ? 0.65 : 1.0;
+  const fixedStationTieIn = elevation === 'underground' ? 25 : 8;
+  return Number((distanceKm * basePerKm * modeMultiplier + fixedStationTieIn).toFixed(1));
+}
+
+export function interpolateLatLng(
+  from: { lat: number; lng: number },
+  to: { lat: number; lng: number },
+  t: number
+): { lat: number; lng: number } {
+  const clamped = Math.max(0, Math.min(1, t));
+  return {
+    lat: from.lat + (to.lat - from.lat) * clamped,
+    lng: from.lng + (to.lng - from.lng) * clamped,
+  };
+}
+
+export function bearingDegrees(
+  from: { lat: number; lng: number },
+  to: { lat: number; lng: number }
+): number {
+  const lat1 = toRad(from.lat);
+  const lat2 = toRad(to.lat);
+  const dLng = toRad(to.lng - from.lng);
+  const y = Math.sin(dLng) * Math.cos(lat2);
+  const x =
+    Math.cos(lat1) * Math.sin(lat2) -
+    Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+export function formatCurrencyMillions(millions: number): string {
+  if (Math.abs(millions) >= 1000) {
+    return `R$ ${(millions / 1000).toFixed(2).replace('.', ',')} bi`;
+  }
+  return `R$ ${millions.toFixed(1).replace('.', ',')} mi`;
+}

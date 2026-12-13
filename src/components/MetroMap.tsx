@@ -1,0 +1,491 @@
+import { useEffect, useRef } from 'react';
+import L from 'leaflet';
+import {
+  ELEVATION_SPECS,
+  type Station,
+  type TrackElevation,
+  type TransitLine,
+} from '../../shared/types';
+import { calculateSegmentCostMillions, haversineDistanceKm } from '../utils/geo';
+import { computeActiveTrains } from '../utils/simulation';
+
+export type MapTool = 'station' | 'connect' | 'select';
+export type BaseMapStyle = 'tracestrack' | 'opentopomap' | 'osm' | 'positron';
+
+interface MetroMapProps {
+  center: [number, number];
+  zoom: number;
+  cityKey: string;
+  baseMapStyle: BaseMapStyle;
+  tracestrackKey: string;
+  tool: MapTool;
+  activeElevation: TrackElevation;
+  activeLine: TransitLine | null;
+  stations: Station[];
+  lines: TransitLine[];
+  connectFromStationId: string | null;
+  selectedStationId: string | null;
+  simSpeed: number;
+  onMapClickAddStation: (lat: number, lng: number) => void;
+  onStationClick: (stationId: string) => void;
+  onViewChange?: (center: [number, number], zoom: number) => void;
+  onTileError?: (style: BaseMapStyle) => void;
+}
+
+export function MetroMap({
+  center,
+  zoom,
+  cityKey,
+  baseMapStyle,
+  tracestrackKey,
+  tool,
+  activeElevation,
+  activeLine,
+  stations,
+  lines,
+  connectFromStationId,
+  selectedStationId,
+  simSpeed,
+  onMapClickAddStation,
+  onStationClick,
+  onViewChange,
+  onTileError,
+}: MetroMapProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const tracksLayerRef = useRef<L.LayerGroup | null>(null);
+  const previewLayerRef = useRef<L.LayerGroup | null>(null);
+  const stationsLayerRef = useRef<L.LayerGroup | null>(null);
+  const trainsLayerRef = useRef<L.LayerGroup | null>(null);
+  const trainMarkersRef = useRef<Map<string, L.Marker>>(new Map());
+
+  // Latest props in refs for event handlers & animation loop
+  const propsRef = useRef({
+    tool,
+    activeElevation,
+    activeLine,
+    stations,
+    lines,
+    connectFromStationId,
+    selectedStationId,
+    simSpeed,
+    onMapClickAddStation,
+    onStationClick,
+    onViewChange,
+    onTileError,
+  });
+  propsRef.current = {
+    tool,
+    activeElevation,
+    activeLine,
+    stations,
+    lines,
+    connectFromStationId,
+    selectedStationId,
+    simSpeed,
+    onMapClickAddStation,
+    onStationClick,
+    onViewChange,
+    onTileError,
+  };
+
+  // Initialize Leaflet map once
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+
+    const map = L.map(containerRef.current, {
+      center,
+      zoom,
+      zoomControl: false,
+      preferCanvas: true,
+    });
+
+    L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+    tracksLayerRef.current = L.layerGroup().addTo(map);
+    previewLayerRef.current = L.layerGroup().addTo(map);
+    stationsLayerRef.current = L.layerGroup().addTo(map);
+    trainsLayerRef.current = L.layerGroup().addTo(map);
+
+    map.on('click', (e: L.LeafletMouseEvent) => {
+      if (propsRef.current.tool === 'station') {
+        propsRef.current.onMapClickAddStation(e.latlng.lat, e.latlng.lng);
+      }
+    });
+
+    map.on('moveend', () => {
+      const c = map.getCenter();
+      propsRef.current.onViewChange?.([c.lat, c.lng], map.getZoom());
+    });
+
+    mapRef.current = map;
+
+    return () => {
+      map.remove();
+      mapRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Re-center map when switching cities or loading a save
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    map.setView(center, zoom, { animate: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cityKey]);
+
+  // Update cursor style based on active tool
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    container.style.cursor =
+      tool === 'station' ? 'crosshair' : tool === 'connect' ? 'pointer' : 'grab';
+  }, [tool]);
+
+  // Switch tile layer (Tracestrack Topo + fallbacks)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (tileLayerRef.current) {
+      map.removeLayer(tileLayerRef.current);
+      tileLayerRef.current = null;
+    }
+
+    let url = '';
+    let attribution = '';
+    let maxZoom = 19;
+
+    if (baseMapStyle === 'tracestrack') {
+      const keyParam = tracestrackKey.trim()
+        ? `?key=${encodeURIComponent(tracestrackKey.trim())}`
+        : '';
+      url = `https://tile.tracestrack.com/topo__/{z}/{x}/{y}.png${keyParam}`;
+      attribution =
+        'Map data &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> | Tiles &copy; <a href="https://www.tracestrack.com/">Tracestrack Topo</a>';
+      maxZoom = 18;
+    } else if (baseMapStyle === 'opentopomap') {
+      url = 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png';
+      attribution =
+        'Map data &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> | &copy; <a href="https://opentopomap.org">OpenTopoMap</a>';
+      maxZoom = 17;
+    } else if (baseMapStyle === 'positron') {
+      url = 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
+      attribution =
+        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/">CARTO</a>';
+      maxZoom = 19;
+    } else {
+      url = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+      attribution =
+        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+      maxZoom = 19;
+    }
+
+    let errorCount = 0;
+    const layer = L.tileLayer(url, {
+      attribution,
+      maxZoom,
+    });
+
+    layer.on('tileerror', () => {
+      errorCount += 1;
+      if (errorCount === 4) {
+        propsRef.current.onTileError?.(baseMapStyle);
+      }
+    });
+
+    layer.addTo(map);
+    tileLayerRef.current = layer;
+  }, [baseMapStyle, tracestrackKey]);
+
+  // Render tracks & stations
+  useEffect(() => {
+    const tracksLayer = tracksLayerRef.current;
+    const stationsLayer = stationsLayerRef.current;
+    const previewLayer = previewLayerRef.current;
+    if (!tracksLayer || !stationsLayer || !previewLayer) return;
+
+    tracksLayer.clearLayers();
+    stationsLayer.clearLayers();
+    previewLayer.clearLayers();
+
+    const stationsById = new Map<string, Station>();
+    for (const s of stations) stationsById.set(s.id, s);
+
+    // Count how many lines serve each station (to highlight hubs)
+    const stationLineColors = new Map<string, string[]>();
+    for (const line of lines) {
+      for (const sid of new Set(line.stationIds)) {
+        const list = stationLineColors.get(sid) ?? [];
+        list.push(line.color);
+        stationLineColors.set(sid, list);
+      }
+    }
+
+    // Draw all line segments
+    for (const line of lines) {
+      for (const seg of line.segments) {
+        const from = stationsById.get(seg.fromStationId);
+        const to = stationsById.get(seg.toStationId);
+        if (!from || !to) continue;
+
+        const latlngs: L.LatLngExpression[] = [
+          [from.lat, from.lng],
+          [to.lat, to.lng],
+        ];
+
+        // Visual differentiation by elevation
+        if (seg.elevation === 'elevated') {
+          // Viaduct shadow/structure underneath
+          L.polyline(latlngs, {
+            color: '#0f172a',
+            weight: 10,
+            opacity: 0.45,
+            lineCap: 'round',
+          }).addTo(tracksLayer);
+
+          L.polyline(latlngs, {
+            color: '#e2e8f0',
+            weight: 7,
+            opacity: 0.8,
+            lineCap: 'round',
+          }).addTo(tracksLayer);
+
+          const topLine = L.polyline(latlngs, {
+            color: line.color,
+            weight: 4.5,
+            opacity: 0.95,
+            lineCap: 'round',
+          }).addTo(tracksLayer);
+
+          topLine.bindTooltip(
+            `<strong>${line.code} — ${line.name}</strong><br/>${from.name} ⇄ ${to.name}<br/>Elevado • ${seg.distanceKm.toFixed(2)} km`,
+            { sticky: true }
+          );
+        } else if (seg.elevation === 'underground') {
+          // Tunnel casing + dashed colored line
+          L.polyline(latlngs, {
+            color: '#0f172a',
+            weight: 7,
+            opacity: 0.28,
+            lineCap: 'round',
+          }).addTo(tracksLayer);
+
+          const tunnelLine = L.polyline(latlngs, {
+            color: line.color,
+            weight: 5,
+            opacity: 0.9,
+            dashArray: '10, 7',
+            lineCap: 'butt',
+          }).addTo(tracksLayer);
+
+          tunnelLine.bindTooltip(
+            `<strong>${line.code} — ${line.name}</strong><br/>${from.name} ⇄ ${to.name}<br/>Subterrâneo • ${seg.distanceKm.toFixed(2)} km`,
+            { sticky: true }
+          );
+        } else {
+          // Street level (superfície)
+          L.polyline(latlngs, {
+            color: '#ffffff',
+            weight: 7,
+            opacity: 0.75,
+            lineCap: 'round',
+          }).addTo(tracksLayer);
+
+          const streetLine = L.polyline(latlngs, {
+            color: line.color,
+            weight: 4.5,
+            opacity: 0.95,
+            lineCap: 'round',
+          }).addTo(tracksLayer);
+
+          streetLine.bindTooltip(
+            `<strong>${line.code} — ${line.name}</strong><br/>${from.name} ⇄ ${to.name}<br/>Nível da Rua • ${seg.distanceKm.toFixed(2)} km`,
+            { sticky: true }
+          );
+        }
+      }
+    }
+
+    // Draw stations
+    const connectOrigin = connectFromStationId
+      ? stationsById.get(connectFromStationId) ?? null
+      : null;
+
+    for (const station of stations) {
+      const colors = stationLineColors.get(station.id) ?? [];
+      const isHub = colors.length > 1;
+      const isOrigin = station.id === connectFromStationId;
+      const isSelected = station.id === selectedStationId;
+
+      const ringColor = isOrigin
+        ? '#f59e0b'
+        : isSelected
+          ? '#38bdf8'
+          : colors[0] ?? '#334155';
+
+      const iconHtml = `
+        <div class="station-pin ${isHub ? 'is-hub' : ''} ${isOrigin ? 'is-origin' : ''} ${isSelected ? 'is-selected' : ''}" style="--ring-color: ${ringColor}">
+          <span class="station-dot"></span>
+          <span class="station-label">${station.name}</span>
+        </div>
+      `;
+
+      const marker = L.marker([station.lat, station.lng], {
+        icon: L.divIcon({
+          className: 'station-div-icon',
+          html: iconHtml,
+          iconSize: [24, 24],
+          iconAnchor: [12, 12],
+        }),
+        zIndexOffset: isOrigin || isSelected ? 600 : 300,
+      });
+
+      marker.on('click', (e: L.LeafletMouseEvent) => {
+        L.DomEvent.stopPropagation(e);
+        propsRef.current.onStationClick(station.id);
+      });
+
+      // Preview connection line on hover when in connect mode
+      if (tool === 'connect' && connectOrigin && connectOrigin.id !== station.id) {
+        marker.on('mouseover', () => {
+          previewLayer.clearLayers();
+          const dist = haversineDistanceKm(connectOrigin, station);
+          const mode = propsRef.current.activeLine?.mode ?? 'metro';
+          const cost = calculateSegmentCostMillions(dist, activeElevation, mode);
+          const elevSpec = ELEVATION_SPECS[activeElevation];
+
+          const preview = L.polyline(
+            [
+              [connectOrigin.lat, connectOrigin.lng],
+              [station.lat, station.lng],
+            ],
+            {
+              color: propsRef.current.activeLine?.color ?? '#f59e0b',
+              weight: 4,
+              dashArray: activeElevation === 'underground' ? '8, 6' : '4, 6',
+              opacity: 0.85,
+            }
+          ).addTo(previewLayer);
+
+          preview
+            .bindTooltip(
+              `<strong>${connectOrigin.name} ⇄ ${station.name}</strong><br/>${elevSpec.label} • ${dist.toFixed(2)} km • R$ ${cost.toFixed(1)} mi`,
+              { permanent: true, direction: 'top', className: 'preview-tooltip' }
+            )
+            .openTooltip();
+        });
+
+        marker.on('mouseout', () => {
+          previewLayer.clearLayers();
+        });
+      }
+
+      marker.addTo(stationsLayer);
+    }
+  }, [
+    stations,
+    lines,
+    connectFromStationId,
+    selectedStationId,
+    tool,
+    activeElevation,
+  ]);
+
+  // Smooth bi-directional train animation loop
+  useEffect(() => {
+    let rafId = 0;
+    let lastTs = performance.now();
+    let simTimeSec = 0;
+
+    const tick = (now: number) => {
+      const dtSec = Math.min(0.1, (now - lastTs) / 1000);
+      lastTs = now;
+
+      const {
+        lines: curLines,
+        stations: curStations,
+        simSpeed: curSpeed,
+      } = propsRef.current;
+
+      if (curSpeed > 0) {
+        simTimeSec += dtSec * curSpeed;
+      }
+
+      const trainsLayer = trainsLayerRef.current;
+      if (trainsLayer) {
+        const stationsById = new Map<string, Station>();
+        for (const s of curStations) stationsById.set(s.id, s);
+
+        const activeTrains = computeActiveTrains(curLines, stationsById, simTimeSec);
+        const activeIds = new Set(activeTrains.map((t) => t.id));
+
+        // Remove stale train markers
+        for (const [id, marker] of trainMarkersRef.current.entries()) {
+          if (!activeIds.has(id)) {
+            trainsLayer.removeLayer(marker);
+            trainMarkersRef.current.delete(id);
+          }
+        }
+
+        // Update or create train markers
+        for (const train of activeTrains) {
+          let marker = trainMarkersRef.current.get(train.id);
+          const dirArrow = train.direction === 'forward' ? '▸' : '◂';
+
+          if (!marker) {
+            const icon = L.divIcon({
+              className: 'train-div-icon',
+              html: `<div class="train-badge ${train.elevation} ${train.isDwelling ? 'dwelling' : ''}" style="background:${train.lineColor}">
+                <span class="train-code">${train.lineCode}</span>
+                <span class="train-arrow" style="transform: rotate(${Math.round(train.bearing - 90)}deg)">➤</span>
+              </div>`,
+              iconSize: [34, 20],
+              iconAnchor: [17, 10],
+            });
+
+            marker = L.marker([train.lat, train.lng], {
+              icon,
+              zIndexOffset: 900,
+              interactive: true,
+            });
+            marker.bindTooltip('', { direction: 'top', offset: [0, -8] });
+            marker.addTo(trainsLayer);
+            trainMarkersRef.current.set(train.id, marker);
+          } else {
+            marker.setLatLng([train.lat, train.lng]);
+            const el = marker.getElement();
+            if (el) {
+              const badge = el.querySelector('.train-badge') as HTMLElement | null;
+              const arrow = el.querySelector('.train-arrow') as HTMLElement | null;
+              if (badge) {
+                badge.className = `train-badge ${train.elevation} ${train.isDwelling ? 'dwelling' : ''}`;
+                badge.style.background = train.lineColor;
+              }
+              if (arrow) {
+                arrow.style.transform = `rotate(${Math.round(train.bearing - 90)}deg)`;
+              }
+            }
+          }
+
+          const elevLabel = ELEVATION_SPECS[train.elevation].label;
+          const status = train.isDwelling
+            ? `Embarque em ${train.nextStationName}`
+            : `Próx: ${train.nextStationName}`;
+          marker.setTooltipContent(
+            `<strong>${train.lineCode} (${train.mode.toUpperCase()}) ${dirArrow}</strong><br/>Sentido: ${train.terminusName}<br/>${status} • ${elevLabel}`
+          );
+        }
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, []);
+
+  return <div ref={containerRef} className="metro-map-container" />;
+}
