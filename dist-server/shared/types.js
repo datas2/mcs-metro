@@ -1,3 +1,16 @@
+export const DEFAULT_TARIFF_CONFIG = {
+    pricingMode: 'unified',
+    unifiedFareBrl: 5.0,
+    faresByModeBrl: {
+        metro: 5.2,
+        vlt: 4.8,
+        bus: 4.4,
+        cable_car: 3.8,
+    },
+    integrationEnabled: true,
+    integrationWindowMinutes: 120,
+    maxFreeIntegrations: 2,
+};
 export const LINE_MODE_SPECS = {
     metro: {
         id: 'metro',

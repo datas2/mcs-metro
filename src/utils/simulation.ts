@@ -1,14 +1,22 @@
 import {
+  DEFAULT_TARIFF_CONFIG,
   ELEVATION_SPECS,
   LINE_MODE_SPECS,
   type CityPreset,
   type LineMode,
   type Station,
+  type TariffConfig,
   type TrackElevation,
   type TransitLine,
 } from '../../shared/types';
 import { bearingDegrees, interpolateLatLng } from './geo';
 import { estimateStationImpact } from './impact';
+import {
+  INITIAL_WEEK_MINUTES,
+  getTimeDemandMultiplier,
+  parseWeekMinutes,
+  type ParsedClock,
+} from './timeDemand';
 
 export interface ActiveTrain {
   id: string;
@@ -49,9 +57,11 @@ export interface EconomySnapshot {
   operatingCostPerCycleMillions: number;
   netPerCycleMillions: number;
   totalDailyRiders: number;
+  revenueByModeMillions: Record<LineMode, number>;
 }
 
 export interface SimulationSnapshot {
+  clock: ParsedClock;
   trains: ActiveTrain[];
   lineStats: Record<string, LineLiveStats>;
   stationQueues: Record<string, StationLiveQueue>;
@@ -78,8 +88,11 @@ export function computeSimulationSnapshot(
   lines: TransitLine[],
   stations: Station[],
   simTimeSeconds: number,
-  city: CityPreset
+  city: CityPreset,
+  tariffConfig: TariffConfig = DEFAULT_TARIFF_CONFIG,
+  weekMinutes: number = INITIAL_WEEK_MINUTES
 ): SimulationSnapshot {
+  const clock = parseWeekMinutes(weekMinutes);
   const stationsById = new Map<string, Station>();
   for (const s of stations) stationsById.set(s.id, s);
 
@@ -108,7 +121,23 @@ export function computeSimulationSnapshot(
 
   let totalDailyRiders = 0;
   let totalOperatingCostPerCycle = 0;
+  let totalTicketRevenuePerCycle = 0;
   let totalTerminalIntegrationBonus = 0;
+  const revenueByModeMillions: Record<LineMode, number> = {
+    metro: 0,
+    vlt: 0,
+    bus: 0,
+    cable_car: 0,
+  };
+
+  // Integration demand factor based on free transfer rules
+  const integrationDemandFactor = tariffConfig.integrationEnabled
+    ? 1 +
+      Math.min(0.12, tariffConfig.integrationWindowMinutes / 1000) +
+      (tariffConfig.maxFreeIntegrations === 0
+        ? 0.12
+        : Math.min(0.1, tariffConfig.maxFreeIntegrations * 0.035))
+    : 0.84;
 
   for (const line of lines) {
     if (line.segments.length === 0 || line.stationIds.length < 2) {
@@ -205,8 +234,20 @@ export function computeSimulationSnapshot(
         multimodalBonusPct += Math.round((stationMult - 1) * 100);
       }
 
-      totalStationDemand += imp.dailyPassengers * stationMult;
+      const timeMult = getTimeDemandMultiplier(clock.dayIndex, clock.hour, city, st);
+      totalStationDemand += imp.dailyPassengers * stationMult * timeMult;
     }
+
+    const lineFareBrl =
+      tariffConfig.pricingMode === 'unified'
+        ? tariffConfig.unifiedFareBrl
+        : tariffConfig.faresByModeBrl[line.mode];
+
+    // Fare elasticity around R$ 5.00 baseline
+    const fareElasticity = Math.max(
+      0.55,
+      Math.min(1.3, 1 - (lineFareBrl - 5.0) * 0.065)
+    );
 
     const networkBonus = Math.min(1.5, 0.55 + uniqueStationIds.length * 0.11);
     const modeDemandFactor =
@@ -217,8 +258,24 @@ export function computeSimulationSnapshot(
           : line.mode === 'bus'
             ? 0.55
             : 0.45;
-    const dailyRiders = Math.round(totalStationDemand * networkBonus * modeDemandFactor);
+    const dailyRiders = Math.round(
+      totalStationDemand *
+        networkBonus *
+        modeDemandFactor *
+        fareElasticity *
+        (multimodalBonusPct > 0 ? integrationDemandFactor : 1)
+    );
     totalDailyRiders += dailyRiders;
+
+    // Revenue yield per cycle: when integration is enabled, transferring riders pay once
+    const transferDiscount =
+      tariffConfig.integrationEnabled && multimodalBonusPct > 0 ? 0.84 : 1.0;
+    const lineRevenue =
+      dailyRiders * (lineFareBrl / 5.0) * 0.00014 * transferDiscount;
+    totalTicketRevenuePerCycle += lineRevenue;
+    revenueByModeMillions[line.mode] = Number(
+      (revenueByModeMillions[line.mode] + lineRevenue).toFixed(2)
+    );
 
     const avgTripMinutes = Math.max(
       2,
@@ -316,7 +373,8 @@ export function computeSimulationSnapshot(
 
     const imp =
       st.impact ?? estimateStationImpact(st.lat, st.lng, city, [], 'underground');
-    const paxPerMinute = (imp.dailyPassengers * 0.11) / 60;
+    const timeMult = getTimeDemandMultiplier(clock.dayIndex, clock.hour, city, st);
+    const paxPerMinute = ((imp.dailyPassengers * timeMult) * 0.11) / 60;
     const headwayFactor = Math.min(2.5, (stationArrivalFactor.get(st.id) ?? 6) / 6);
     const cyclePhase = stationVisitIntervals.get(st.id) ?? 0.5;
     const jitter = 0.88 + 0.24 * Math.sin(simTimeSeconds * 0.7 + st.lat * 100);
@@ -348,7 +406,10 @@ export function computeSimulationSnapshot(
 
   // Economy calculation per 15s simulation cycle
   const revenuePerCycleMillions = Number(
-    (totalDailyRiders * 0.00014 + totalTerminalIntegrationBonus).toFixed(2)
+    (
+      totalTicketRevenuePerCycle +
+      (tariffConfig.integrationEnabled ? totalTerminalIntegrationBonus : 0)
+    ).toFixed(2)
   );
   const operatingCostPerCycleMillions = Number(totalOperatingCostPerCycle.toFixed(2));
   const netPerCycleMillions = Number(
@@ -356,6 +417,7 @@ export function computeSimulationSnapshot(
   );
 
   return {
+    clock,
     trains,
     lineStats,
     stationQueues,
@@ -364,6 +426,7 @@ export function computeSimulationSnapshot(
       operatingCostPerCycleMillions,
       netPerCycleMillions,
       totalDailyRiders,
+      revenueByModeMillions,
     },
   };
 }

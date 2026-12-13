@@ -1,12 +1,14 @@
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import {
+  DEFAULT_TARIFF_CONFIG,
   ELEVATION_SPECS,
   LINE_MODE_SPECS,
   type CityPole,
   type CityPreset,
   type LineMode,
   type Station,
+  type TariffConfig,
   type TrackElevation,
   type TransitLine,
 } from '../../shared/types';
@@ -15,6 +17,7 @@ import {
   computeSimulationSnapshot,
   type SimulationSnapshot,
 } from '../utils/simulation';
+import { INITIAL_WEEK_MINUTES, MINUTES_PER_WEEK } from '../utils/timeDemand';
 
 export type MapTool = 'station' | 'connect' | 'select';
 export type BaseMapStyle = 'tracestrack' | 'opentopomap' | 'osm' | 'positron';
@@ -37,6 +40,8 @@ interface MetroMapProps {
   connectFromStationId: string | null;
   selectedStationId: string | null;
   simSpeed: number;
+  tariffConfig?: TariffConfig;
+  jumpToWeekMinutes?: { value: number; key: number } | null;
   onMapClickAddStation: (lat: number, lng: number) => void;
   onMapHoverLatLng?: (coords: { lat: number; lng: number } | null) => void;
   onStationClick: (stationId: string) => void;
@@ -63,6 +68,8 @@ export function MetroMap({
   connectFromStationId,
   selectedStationId,
   simSpeed,
+  tariffConfig = DEFAULT_TARIFF_CONFIG,
+  jumpToWeekMinutes = null,
   onMapClickAddStation,
   onMapHoverLatLng,
   onStationClick,
@@ -81,6 +88,15 @@ export function MetroMap({
   const stationMarkersRef = useRef<Map<string, L.Marker>>(new Map());
   const trainsLayerRef = useRef<L.LayerGroup | null>(null);
   const trainMarkersRef = useRef<Map<string, L.Marker>>(new Map());
+  const weekMinutesRef = useRef<number>(INITIAL_WEEK_MINUTES);
+
+  useEffect(() => {
+    if (jumpToWeekMinutes) {
+      weekMinutesRef.current =
+        ((jumpToWeekMinutes.value % MINUTES_PER_WEEK) + MINUTES_PER_WEEK) %
+        MINUTES_PER_WEEK;
+    }
+  }, [jumpToWeekMinutes]);
 
   // Latest props in refs for event handlers & animation loop
   const propsRef = useRef({
@@ -94,6 +110,7 @@ export function MetroMap({
     connectFromStationId,
     selectedStationId,
     simSpeed,
+    tariffConfig,
     onMapClickAddStation,
     onMapHoverLatLng,
     onStationClick,
@@ -112,6 +129,7 @@ export function MetroMap({
     connectFromStationId,
     selectedStationId,
     simSpeed,
+    tariffConfig,
     onMapClickAddStation,
     onMapHoverLatLng,
     onStationClick,
@@ -560,18 +578,24 @@ export function MetroMap({
         lines: curLines,
         stations: curStations,
         simSpeed: curSpeed,
+        tariffConfig: curTariff,
         onLiveStatsUpdate: emitStats,
       } = propsRef.current;
 
       if (curSpeed > 0) {
         simTimeSec += dtSec * curSpeed;
+        // 3.5 simulated minutes per real second at 1x speed
+        weekMinutesRef.current =
+          (weekMinutesRef.current + dtSec * curSpeed * 3.5) % MINUTES_PER_WEEK;
       }
 
       const snapshot = computeSimulationSnapshot(
         curLines,
         curStations,
         simTimeSec,
-        curCity
+        curCity,
+        curTariff,
+        weekMinutesRef.current
       );
 
       // Update waiting passenger badges on station pins

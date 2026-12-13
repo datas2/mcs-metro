@@ -280,6 +280,7 @@ app.post('/api/saves', async (req, res) => {
       budgetMillions: body.budgetMillions ?? 0,
       stations: Array.isArray(body.stations) ? body.stations : [],
       lines: Array.isArray(body.lines) ? body.lines : [],
+      tariffConfig: body.tariffConfig,
       updatedAt: new Date().toISOString(),
     };
 

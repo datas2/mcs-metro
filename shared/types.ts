@@ -75,6 +75,31 @@ export interface TransitLine {
   trainsPerDirection: number;
 }
 
+export type TariffPricingMode = 'unified' | 'per_mode';
+
+export interface TariffConfig {
+  pricingMode: TariffPricingMode;
+  unifiedFareBrl: number;
+  faresByModeBrl: Record<LineMode, number>;
+  integrationEnabled: boolean;
+  integrationWindowMinutes: number;
+  maxFreeIntegrations: number; // 1, 2, 3, or 0 for unlimited within window
+}
+
+export const DEFAULT_TARIFF_CONFIG: TariffConfig = {
+  pricingMode: 'unified',
+  unifiedFareBrl: 5.0,
+  faresByModeBrl: {
+    metro: 5.2,
+    vlt: 4.8,
+    bus: 4.4,
+    cable_car: 3.8,
+  },
+  integrationEnabled: true,
+  integrationWindowMinutes: 120,
+  maxFreeIntegrations: 2,
+};
+
 export interface GameNetworkSave {
   id: string;
   name: string;
@@ -85,6 +110,7 @@ export interface GameNetworkSave {
   budgetMillions: number;
   stations: Station[];
   lines: TransitLine[];
+  tariffConfig?: TariffConfig;
   updatedAt: string;
 }
 

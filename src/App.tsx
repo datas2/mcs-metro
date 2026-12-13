@@ -3,6 +3,7 @@ import {
   ArrowLeftRight,
   Building2,
   Car,
+  Clock,
   Compass,
   FolderOpen,
   Layers,
@@ -20,9 +21,11 @@ import {
   Trash2,
   Undo2,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
+  DEFAULT_TARIFF_CONFIG,
   ELEVATION_SPECS,
   LINE_COLORS,
   LINE_MODE_SPECS,
@@ -32,6 +35,7 @@ import {
   type LineMode,
   type Station,
   type StationKind,
+  type TariffConfig,
   type TrackElevation,
   type TransitLine,
 } from '../shared/types';
@@ -49,6 +53,14 @@ import {
   type CatchmentRadiusMeters,
 } from './utils/impact';
 import type { SimulationSnapshot } from './utils/simulation';
+import {
+  INITIAL_WEEK_MINUTES,
+  MINUTES_PER_DAY,
+  WEEKDAYS_FULL,
+  compute24hDemandProfile,
+  computeWeeklyDemandProfile,
+  parseWeekMinutes,
+} from './utils/timeDemand';
 
 const DEFAULT_CITY: CityPreset = {
   id: 'campinas',
@@ -147,6 +159,15 @@ export default function App() {
   // Modals & notifications
   const [showNewMapModal, setShowNewMapModal] = useState<boolean>(false);
   const [showCityDossierModal, setShowCityDossierModal] = useState<boolean>(false);
+  const [showFinanceModal, setShowFinanceModal] = useState<boolean>(false);
+  const [showTimeModal, setShowTimeModal] = useState<boolean>(false);
+  const [jumpToWeekMinutes, setJumpToWeekMinutes] = useState<{
+    value: number;
+    key: number;
+  } | null>(null);
+  const [tariffConfig, setTariffConfig] = useState<TariffConfig>(() => ({
+    ...DEFAULT_TARIFF_CONFIG,
+  }));
   const [dossierTab, setDossierTab] = useState<'profile' | 'poles'>('profile');
   const [showSavesModal, setShowSavesModal] = useState<boolean>(false);
   const [showMapSettings, setShowMapSettings] = useState<boolean>(false);
@@ -298,6 +319,28 @@ export default function App() {
       { carsRemoved: 0, annualCo2Saved: 0, constructionCo2: 0 }
     );
   }, [stations, currentCity]);
+
+  const currentClock = useMemo(
+    () => liveStats?.clock ?? parseWeekMinutes(INITIAL_WEEK_MINUTES),
+    [liveStats]
+  );
+
+  const curve24h = useMemo(
+    () => compute24hDemandProfile(currentClock.dayIndex, currentCity, stations),
+    [currentClock.dayIndex, currentCity, stations]
+  );
+
+  const curveWeekly = useMemo(
+    () => computeWeeklyDemandProfile(currentCity, stations),
+    [currentCity, stations]
+  );
+
+  const handleJumpClock = (dayIndex: number, hour: number, minute = 0) => {
+    setJumpToWeekMinutes({
+      value: dayIndex * MINUTES_PER_DAY + hour * 60 + minute,
+      key: Date.now(),
+    });
+  };
 
   const busiestStations = useMemo(() => {
     if (!liveStats) return [];
@@ -699,6 +742,7 @@ export default function App() {
       budgetMillions,
       stations,
       lines,
+      tariffConfig,
       updatedAt: new Date().toISOString(),
     };
 
@@ -736,6 +780,7 @@ export default function App() {
     setBudgetMillions(save.budgetMillions);
     setStations(save.stations);
     setLines(save.lines);
+    setTariffConfig(save.tariffConfig ?? { ...DEFAULT_TARIFF_CONFIG });
     setActiveLineId(save.lines[0]?.id ?? null);
     setConnectFromStationId(null);
     setSelectedStationId(null);
@@ -793,6 +838,8 @@ export default function App() {
         connectFromStationId={connectFromStationId}
         selectedStationId={selectedStationId}
         simSpeed={simSpeed}
+        tariffConfig={tariffConfig}
+        jumpToWeekMinutes={jumpToWeekMinutes}
         onMapClickAddStation={handleAddStation}
         onMapHoverLatLng={setHoverCoords}
         onStationClick={handleStationClick}
@@ -831,6 +878,14 @@ export default function App() {
           >
             <Compass size={14} />
             Cidade
+          </button>
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={() => setShowFinanceModal(true)}
+            title="Central financeira, tarifas e integrações"
+          >
+            <Wallet size={14} />
+            Financeiro
           </button>
         </div>
 
@@ -883,6 +938,20 @@ export default function App() {
         </div>
 
         <div className="hud-actions">
+          <button
+            className="clock-pill"
+            onClick={() => setShowTimeModal(true)}
+            title="Abrir gráficos de fluxo horário e semanal"
+          >
+            <Clock size={14} />
+            <div className="clock-text">
+              <strong>
+                {currentClock.dayShort} {currentClock.formattedTime}
+              </strong>
+              <span>{currentClock.periodLabel}</span>
+            </div>
+          </button>
+
           <div className="speed-group" title="Velocidade da simulação">
             <button
               className={`speed-btn ${simSpeed === 0 ? 'active' : ''}`}
@@ -1432,6 +1501,404 @@ export default function App() {
 
       {/* Toast Notification */}
       {toast && <div className="toast-banner">{toast}</div>}
+
+      {/* Modal: Time & Demand Flow (24h & Weekly) */}
+      {showTimeModal && (
+        <div className="modal-backdrop" onClick={() => setShowTimeModal(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <h2>
+                  <Clock size={16} className="inline-icon" /> Fluxo de Passageiros —{' '}
+                  {currentClock.dayFull}, {currentClock.formattedTime}
+                </h2>
+                <span className="muted">
+                  Período atual: <strong>{currentClock.periodLabel}</strong> • Acompanhe a
+                  variação horária e semanal da demanda.
+                </span>
+              </div>
+              <button
+                className="btn-icon-only"
+                onClick={() => setShowTimeModal(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="time-presets-row">
+              <button
+                className="btn btn-xs btn-ghost"
+                onClick={() => handleJumpClock(0, 8, 0)}
+              >
+                Pico Manhã (Seg 08h)
+              </button>
+              <button
+                className="btn btn-xs btn-ghost"
+                onClick={() => handleJumpClock(2, 12, 30)}
+              >
+                Almoço (Qua 12h30)
+              </button>
+              <button
+                className="btn btn-xs btn-ghost"
+                onClick={() => handleJumpClock(4, 18, 0)}
+              >
+                Pico Tarde (Sex 18h)
+              </button>
+              <button
+                className="btn btn-xs btn-ghost"
+                onClick={() => handleJumpClock(1, 2, 0)}
+              >
+                Madrugada (02h)
+              </button>
+              <button
+                className="btn btn-xs btn-ghost"
+                onClick={() => handleJumpClock(5, 14, 0)}
+              >
+                Sábado (14h)
+              </button>
+              <button
+                className="btn btn-xs btn-ghost"
+                onClick={() => handleJumpClock(6, 11, 0)}
+              >
+                Domingo (11h)
+              </button>
+            </div>
+
+            <div className="time-manual-row">
+              <label className="form-label flex-1">
+                Dia da Semana
+                <select
+                  className="text-input"
+                  value={currentClock.dayIndex}
+                  onChange={(e) =>
+                    handleJumpClock(Number(e.target.value), currentClock.hour, 0)
+                  }
+                >
+                  {WEEKDAYS_FULL.map((name, idx) => (
+                    <option key={name} value={idx}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="form-label flex-1">
+                Hora ({String(currentClock.hour).padStart(2, '0')}h)
+                <input
+                  type="range"
+                  min={0}
+                  max={23}
+                  value={currentClock.hour}
+                  onChange={(e) =>
+                    handleJumpClock(currentClock.dayIndex, Number(e.target.value), 0)
+                  }
+                />
+              </label>
+            </div>
+
+            <div className="chart-box">
+              <div className="panel-title">
+                Curva de Demanda 24h ({currentClock.dayFull})
+              </div>
+              <div className="bars-24h">
+                {curve24h.map((pt) => {
+                  const heightPct = Math.min(100, Math.round((pt.factor / 1.65) * 100));
+                  const isCurrent = pt.hour === currentClock.hour;
+                  const isPeak = pt.factor >= 1.2;
+                  return (
+                    <button
+                      key={pt.hour}
+                      type="button"
+                      className={`bar-col ${isCurrent ? 'current' : ''} ${isPeak ? 'peak' : ''}`}
+                      onClick={() => handleJumpClock(currentClock.dayIndex, pt.hour, 0)}
+                      title={`${pt.label}: ${Math.round(pt.factor * 100)}% da demanda base`}
+                    >
+                      <div className="bar-track">
+                        <div
+                          className="bar-fill"
+                          style={{ height: `${Math.max(4, heightPct)}%` }}
+                        />
+                      </div>
+                      <span className="bar-xlabel">
+                        {pt.hour % 3 === 0 ? pt.hour : ''}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="chart-box">
+              <div className="panel-title">Volume Comparativo na Semana (Seg–Dom)</div>
+              <div className="bars-weekly">
+                {curveWeekly.map((d) => {
+                  const isCurrent = d.dayIndex === currentClock.dayIndex;
+                  return (
+                    <button
+                      key={d.dayIndex}
+                      type="button"
+                      className={`week-bar-col ${isCurrent ? 'current' : ''}`}
+                      onClick={() =>
+                        handleJumpClock(d.dayIndex, currentClock.hour, 0)
+                      }
+                    >
+                      <div className="bar-track">
+                        <div
+                          className="bar-fill"
+                          style={{ height: `${d.relativePct}%` }}
+                        />
+                      </div>
+                      <span className="week-label">{d.dayShort}</span>
+                      <span className="week-pct">{d.relativePct}%</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Finance & Tariff Center */}
+      {showFinanceModal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setShowFinanceModal(false)}
+        >
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <h2>
+                  <Wallet size={16} className="inline-icon" /> Central Financeira &amp;
+                  Tarifas
+                </h2>
+                <span className="muted">
+                  Gerencie tarifas, integrações gratuitas e acompanhe o fluxo de caixa da
+                  rede.
+                </span>
+              </div>
+              <button
+                className="btn-icon-only"
+                onClick={() => setShowFinanceModal(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="finance-kpis">
+              <div className="dossier-stat-box">
+                <span className="stat-label">Orçamento Atual</span>
+                <strong className="accent">
+                  {formatCurrencyMillions(budgetMillions)}
+                </strong>
+              </div>
+              <div className="dossier-stat-box">
+                <span className="stat-label">Receita / Ciclo</span>
+                <strong className="accent">
+                  +R${' '}
+                  {(liveStats?.economy.revenuePerCycleMillions ?? 0)
+                    .toFixed(2)
+                    .replace('.', ',')}{' '}
+                  mi
+                </strong>
+              </div>
+              <div className="dossier-stat-box">
+                <span className="stat-label">Custo Frota / Ciclo</span>
+                <strong className="amber">
+                  -R${' '}
+                  {(liveStats?.economy.operatingCostPerCycleMillions ?? 0)
+                    .toFixed(2)
+                    .replace('.', ',')}{' '}
+                  mi
+                </strong>
+              </div>
+              <div className="dossier-stat-box">
+                <span className="stat-label">Saldo Líquido / Ciclo</span>
+                <strong
+                  className={
+                    (liveStats?.economy.netPerCycleMillions ?? 0) >= 0
+                      ? 'accent'
+                      : 'amber'
+                  }
+                >
+                  {(liveStats?.economy.netPerCycleMillions ?? 0) >= 0 ? '+' : ''}
+                  R${' '}
+                  {(liveStats?.economy.netPerCycleMillions ?? 0)
+                    .toFixed(2)
+                    .replace('.', ',')}{' '}
+                  mi
+                </strong>
+              </div>
+            </div>
+
+            {liveStats && liveStats.economy.totalDailyRiders > 0 && (
+              <div className="finance-mode-breakdown">
+                {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((m) => (
+                  <div key={m} className="finance-mode-chip">
+                    <span>{LINE_MODE_SPECS[m].shortLabel}</span>
+                    <strong>
+                      +R${' '}
+                      {liveStats.economy.revenueByModeMillions[m]
+                        .toFixed(2)
+                        .replace('.', ',')}{' '}
+                      mi
+                    </strong>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="finance-section">
+              <div className="panel-title">Modelo Tarifário</div>
+              <div className="mode-toggle">
+                <button
+                  type="button"
+                  className={`mode-btn ${tariffConfig.pricingMode === 'unified' ? 'active' : ''}`}
+                  onClick={() =>
+                    setTariffConfig((prev) => ({ ...prev, pricingMode: 'unified' }))
+                  }
+                >
+                  Tarifa Única (Todos os Modais)
+                </button>
+                <button
+                  type="button"
+                  className={`mode-btn ${tariffConfig.pricingMode === 'per_mode' ? 'active' : ''}`}
+                  onClick={() =>
+                    setTariffConfig((prev) => ({ ...prev, pricingMode: 'per_mode' }))
+                  }
+                >
+                  Tarifa Diferente por Modal
+                </button>
+              </div>
+
+              {tariffConfig.pricingMode === 'unified' ? (
+                <div className="fare-control-row">
+                  <label className="form-label flex-1">
+                    Valor da Tarifa Única: R${' '}
+                    {tariffConfig.unifiedFareBrl.toFixed(2).replace('.', ',')}
+                    <input
+                      type="range"
+                      min={2}
+                      max={12}
+                      step={0.25}
+                      value={tariffConfig.unifiedFareBrl}
+                      onChange={(e) =>
+                        setTariffConfig((prev) => ({
+                          ...prev,
+                          unifiedFareBrl: Number(e.target.value),
+                        }))
+                      }
+                    />
+                  </label>
+                </div>
+              ) : (
+                <div className="fare-grid">
+                  {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((modeKey) => (
+                    <label key={modeKey} className="form-label">
+                      {LINE_MODE_SPECS[modeKey].shortLabel} (R$)
+                      <input
+                        type="number"
+                        className="text-input"
+                        min={1}
+                        max={20}
+                        step={0.1}
+                        value={tariffConfig.faresByModeBrl[modeKey]}
+                        onChange={(e) => {
+                          const val = Math.max(1, Number(e.target.value) || 1);
+                          setTariffConfig((prev) => ({
+                            ...prev,
+                            faresByModeBrl: {
+                              ...prev.faresByModeBrl,
+                              [modeKey]: val,
+                            },
+                          }));
+                        }}
+                      />
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="finance-section">
+              <div className="panel-header-row">
+                <span className="panel-title">Regras de Integração</span>
+                <label className="toggle-inline">
+                  <input
+                    type="checkbox"
+                    checked={tariffConfig.integrationEnabled}
+                    onChange={(e) =>
+                      setTariffConfig((prev) => ({
+                        ...prev,
+                        integrationEnabled: e.target.checked,
+                      }))
+                    }
+                  />
+                  <span>Aceitar integrações gratuitas</span>
+                </label>
+              </div>
+
+              {tariffConfig.integrationEnabled ? (
+                <div className="integration-rules-grid">
+                  <label className="form-label">
+                    Tempo de integração gratuita
+                    <select
+                      className="text-input"
+                      value={tariffConfig.integrationWindowMinutes}
+                      onChange={(e) =>
+                        setTariffConfig((prev) => ({
+                          ...prev,
+                          integrationWindowMinutes: Number(e.target.value),
+                        }))
+                      }
+                    >
+                      <option value={60}>60 minutos (1h)</option>
+                      <option value={90}>90 minutos (1h30)</option>
+                      <option value={120}>120 minutos (2h)</option>
+                      <option value={180}>180 minutos (3h)</option>
+                    </select>
+                  </label>
+
+                  <label className="form-label">
+                    Número de integrações por viagem
+                    <select
+                      className="text-input"
+                      value={tariffConfig.maxFreeIntegrations}
+                      onChange={(e) =>
+                        setTariffConfig((prev) => ({
+                          ...prev,
+                          maxFreeIntegrations: Number(e.target.value),
+                        }))
+                      }
+                    >
+                      <option value={1}>Até 1 integração gratuita</option>
+                      <option value={2}>Até 2 integrações gratuitas</option>
+                      <option value={3}>Até 3 integrações gratuitas</option>
+                      <option value={0}>Ilimitadas dentro do tempo</option>
+                    </select>
+                  </label>
+                </div>
+              ) : (
+                <p className="muted">
+                  Integração desativada: passageiros pagam nova tarifa a cada troca de
+                  linha (maior receita unitária, menor demanda multimodal).
+                </p>
+              )}
+            </div>
+
+            <div className="modal-footer">
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  setShowFinanceModal(false);
+                  showToast('Política tarifária atualizada!');
+                }}
+              >
+                Aplicar Regras Financeiras
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal: City Dossier (Conhecer a Cidade) */}
       {showCityDossierModal && (

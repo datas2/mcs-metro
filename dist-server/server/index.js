@@ -233,6 +233,7 @@ app.post('/api/saves', async (req, res) => {
             budgetMillions: body.budgetMillions ?? 0,
             stations: Array.isArray(body.stations) ? body.stations : [],
             lines: Array.isArray(body.lines) ? body.lines : [],
+            tariffConfig: body.tariffConfig,
             updatedAt: new Date().toISOString(),
         };
         await fs.writeFile(path.join(SAVES_DIR, `${safeId}.json`), JSON.stringify(saveRecord, null, 2), 'utf-8');
