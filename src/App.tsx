@@ -2,8 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   Building2,
+  Car,
+  Compass,
   FolderOpen,
   Layers,
+  Leaf,
   MapPin,
   MousePointer,
   Pause,
@@ -15,11 +18,13 @@ import {
   TrainFront,
   Trash2,
   Undo2,
+  Users,
   X,
 } from 'lucide-react';
 import {
   ELEVATION_SPECS,
   LINE_COLORS,
+  type CityPole,
   type CityPreset,
   type GameNetworkSave,
   type LineMode,
@@ -33,6 +38,7 @@ import {
   formatCurrencyMillions,
   haversineDistanceKm,
 } from './utils/geo';
+import { estimateStationImpact, formatCompactNumber } from './utils/impact';
 
 const DEFAULT_CITY: CityPreset = {
   id: 'campinas',
@@ -44,6 +50,49 @@ const DEFAULT_CITY: CityPreset = {
   description:
     'Polo tecnológico e universitário. Ideal para conectar Centro, Barão Geraldo, Taquaral e Viracopos.',
   initialBudgetMillions: 2800,
+  profile: {
+    carsFleet: '~690 mil automóveis',
+    modalSplitCarPct: 54,
+    modalSplitTransitPct: 28,
+    topography: 'Colinas suaves com vales nos eixos das avenidas',
+    mobilityChallenges: [
+      'Forte dependência do automóvel nos corredores Norte-Sul e Leste-Oeste',
+      'Conexão entre o Centro, Barão Geraldo (Unicamp) e o Aeroporto de Viracopos',
+      'Integração dos bairros populosos do Ouro Verde e Campo Grande',
+    ],
+  },
+  poles: [
+    {
+      id: 'cps-centro',
+      name: 'Centro / Terminal Central',
+      category: 'centro',
+      lat: -22.9056,
+      lng: -47.0608,
+      populationWeight: 260,
+      dailyTripsGenerated: 85000,
+      description: 'Núcleo histórico, comércio intenso e principal ponto de integração urbana.',
+    },
+    {
+      id: 'cps-unicamp',
+      name: 'Barão Geraldo / Unicamp',
+      category: 'universidade',
+      lat: -22.8184,
+      lng: -47.0647,
+      populationWeight: 145,
+      dailyTripsGenerated: 62000,
+      description: 'Campus universitário, Hospital de Clínicas e polo de alta tecnologia.',
+    },
+    {
+      id: 'cps-ouro-verde',
+      name: 'Ouro Verde',
+      category: 'terminal',
+      lat: -22.9665,
+      lng: -47.1292,
+      populationWeight: 230,
+      dailyTripsGenerated: 68000,
+      description: 'Região sudoeste populosa com altíssima demanda por transporte rápido.',
+    },
+  ],
 };
 
 function createId(prefix: string): string {
@@ -84,11 +133,20 @@ export default function App() {
 
   // Modals & notifications
   const [showNewMapModal, setShowNewMapModal] = useState<boolean>(false);
+  const [showCityDossierModal, setShowCityDossierModal] = useState<boolean>(false);
+  const [dossierTab, setDossierTab] = useState<'profile' | 'poles'>('profile');
   const [showSavesModal, setShowSavesModal] = useState<boolean>(false);
   const [showMapSettings, setShowMapSettings] = useState<boolean>(false);
   const [showNewLineModal, setShowNewLineModal] = useState<boolean>(false);
   const [savedMaps, setSavedMaps] = useState<GameNetworkSave[]>([]);
   const [toast, setToast] = useState<string | null>(null);
+  const [hoverCoords, setHoverCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [focusTarget, setFocusTarget] = useState<{
+    lat: number;
+    lng: number;
+    label: string;
+    key: number;
+  } | null>(null);
 
   // New line form state
   const [newLineName, setNewLineName] = useState('Linha 1 - Azul');
@@ -116,6 +174,8 @@ export default function App() {
       .then((data: { cities?: CityPreset[] }) => {
         if (data.cities && data.cities.length > 0) {
           setCities(data.cities);
+          const match = data.cities.find((c) => c.id === currentCity.id);
+          if (match) setCurrentCity(match);
         }
       })
       .catch(() => {
@@ -158,6 +218,32 @@ export default function App() {
     [lines]
   );
 
+  const hoverImpact = useMemo(() => {
+    if (tool !== 'station' || !hoverCoords) return null;
+    return estimateStationImpact(
+      hoverCoords.lat,
+      hoverCoords.lng,
+      currentCity,
+      stations,
+      activeElevation
+    );
+  }, [tool, hoverCoords, currentCity, stations, activeElevation]);
+
+  const networkImpact = useMemo(() => {
+    return stations.reduce(
+      (acc, st) => {
+        const imp =
+          st.impact ??
+          estimateStationImpact(st.lat, st.lng, currentCity, [], 'underground');
+        acc.carsRemoved += imp.carsRemovedPerDay;
+        acc.annualCo2Saved += imp.annualCo2SavedTons;
+        acc.constructionCo2 += imp.constructionCo2Tons;
+        return acc;
+      },
+      { carsRemoved: 0, annualCo2Saved: 0, constructionCo2: 0 }
+    );
+  }, [stations, currentCity]);
+
   const handleStartNewCity = (city: CityPreset) => {
     setCurrentCity(city);
     setMapCenter(city.center);
@@ -175,6 +261,18 @@ export default function App() {
     showToast(`Novo mapa iniciado em ${city.name} (${city.state})!`);
   };
 
+  const handleFocusPole = (pole: CityPole) => {
+    setFocusTarget({
+      lat: pole.lat,
+      lng: pole.lng,
+      label: pole.name,
+      key: Date.now(),
+    });
+    setShowCityDossierModal(false);
+    setTool('station');
+    showToast(`Focando em ${pole.name}. Clique no mapa para posicionar a estação!`);
+  };
+
   const handleAddStation = useCallback(
     (lat: number, lng: number) => {
       const stationCost = 18;
@@ -183,6 +281,14 @@ export default function App() {
         return;
       }
 
+      const impact = estimateStationImpact(
+        lat,
+        lng,
+        currentCity,
+        stations,
+        activeElevation
+      );
+
       const nextNum = stations.length + 1;
       const newStation: Station = {
         id: createId('st'),
@@ -190,14 +296,17 @@ export default function App() {
         lat,
         lng,
         createdAt: Date.now(),
+        impact,
       };
 
       setStations((prev) => [...prev, newStation]);
       setBudgetMillions((prev) => Number((prev - stationCost).toFixed(1)));
       setSelectedStationId(newStation.id);
-      showToast(`${newStation.name} criada (-R$ ${stationCost} mi)`);
+      showToast(
+        `${newStation.name} criada (-R$ ${stationCost} mi • ${formatCompactNumber(impact.carsRemovedPerDay)} carros/dia fora das ruas)`
+      );
     },
-    [budgetMillions, stations.length, showToast]
+    [budgetMillions, stations, currentCity, activeElevation, showToast]
   );
 
   const ensureLineExistsOrOpenModal = useCallback((): TransitLine | null => {
@@ -521,10 +630,13 @@ export default function App() {
         activeLine={activeLine}
         stations={stations}
         lines={lines}
+        cityPoles={currentCity.poles}
+        focusTarget={focusTarget}
         connectFromStationId={connectFromStationId}
         selectedStationId={selectedStationId}
         simSpeed={simSpeed}
         onMapClickAddStation={handleAddStation}
+        onMapHoverLatLng={setHoverCoords}
         onStationClick={handleStationClick}
         onViewChange={(c, z) => {
           setMapCenter(c);
@@ -553,6 +665,14 @@ export default function App() {
             <Building2 size={14} />
             Novo Mapa
           </button>
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={() => setShowCityDossierModal(true)}
+            title="Conhecer perfil urbano e polos da cidade"
+          >
+            <Compass size={14} />
+            Cidade
+          </button>
         </div>
 
         <div className="hud-stats">
@@ -571,6 +691,21 @@ export default function App() {
           <div className="stat-pill">
             <span className="stat-label">Trens (⇄)</span>
             <span className="stat-val">{totalActiveTrains}</span>
+          </div>
+          <div className="stat-pill" title="Estimativa de carros retirados das ruas por dia">
+            <span className="stat-label">Carros Retirados</span>
+            <span className="stat-val accent-blue">
+              -{formatCompactNumber(networkImpact.carsRemoved)}/dia
+            </span>
+          </div>
+          <div
+            className="stat-pill"
+            title={`CO₂ evitado/ano: ${networkImpact.annualCo2Saved.toLocaleString('pt-BR')} t • Obra: ${networkImpact.constructionCo2.toLocaleString('pt-BR')} t`}
+          >
+            <span className="stat-label">CO₂ Evitado</span>
+            <span className="stat-val accent">
+              -{formatCompactNumber(networkImpact.annualCo2Saved)} t/ano
+            </span>
           </div>
         </div>
 
@@ -684,9 +819,84 @@ export default function App() {
         </div>
 
         {tool === 'station' && (
-          <div className="panel-section hint-box">
-            Clique em qualquer ponto do mapa de <strong>{currentCity.name}</strong> para
-            posicionar uma nova estação (R$ 18,0 mi).
+          <div className="panel-section">
+            <div className="hint-box">
+              Passe o mouse no mapa de <strong>{currentCity.name}</strong> para ver o raio de
+              5 km e clique para posicionar a estação (R$ 18,0 mi).
+            </div>
+
+            {hoverImpact ? (
+              <div className="impact-preview-card">
+                <div className="impact-card-head">
+                  <span>Prévia no Raio de 5 km</span>
+                  {hoverImpact.overlapPct > 35 && (
+                    <span className="overlap-warn">
+                      {hoverImpact.overlapPct}% sobreposição
+                    </span>
+                  )}
+                </div>
+
+                <div className="impact-grid">
+                  <div className="impact-metric">
+                    <span className="impact-label">
+                      <Users size={11} /> População (5 km)
+                    </span>
+                    <strong className="impact-value">
+                      {formatCompactNumber(hoverImpact.population5km)}
+                    </strong>
+                  </div>
+                  <div className="impact-metric">
+                    <span className="impact-label">Demanda estimada</span>
+                    <strong className="impact-value">
+                      {formatCompactNumber(hoverImpact.dailyPassengers)}/dia
+                    </strong>
+                  </div>
+                  <div className="impact-metric">
+                    <span className="impact-label">
+                      <Car size={11} /> Carros fora das ruas
+                    </span>
+                    <strong className="impact-value green">
+                      -{formatCompactNumber(hoverImpact.carsRemovedPerDay)}/dia
+                    </strong>
+                  </div>
+                  <div className="impact-metric">
+                    <span className="impact-label">Tempo economizado</span>
+                    <strong className="impact-value">
+                      ~{hoverImpact.avgTimeSavedMin} min/viagem
+                    </strong>
+                  </div>
+                  <div className="impact-metric">
+                    <span className="impact-label">
+                      <Leaf size={11} /> Custo CO₂ (obra)
+                    </span>
+                    <strong className="impact-value amber">
+                      +{hoverImpact.constructionCo2Tons.toLocaleString('pt-BR')} t
+                    </strong>
+                  </div>
+                  <div className="impact-metric">
+                    <span className="impact-label">Payback ambiental</span>
+                    <strong className="impact-value green">
+                      {hoverImpact.paybackMonths >= 12
+                        ? `${(hoverImpact.paybackMonths / 12).toFixed(1).replace('.', ',')} anos`
+                        : `${hoverImpact.paybackMonths} meses`}
+                    </strong>
+                  </div>
+                </div>
+                <div className="impact-footer">
+                  Economia líquida após payback:{' '}
+                  <strong>
+                    -{hoverImpact.annualCo2SavedTons.toLocaleString('pt-BR')} tCO₂/ano
+                  </strong>
+                  {hoverImpact.overlapPct > 0 && hoverImpact.overlapPct <= 35
+                    ? ` • Sobreposição: ${hoverImpact.overlapPct}%`
+                    : ''}
+                </div>
+              </div>
+            ) : (
+              <div className="impact-placeholder">
+                Mova o cursor sobre o mapa para calcular população, carros retirados e CO₂.
+              </div>
+            )}
           </div>
         )}
 
@@ -938,6 +1148,117 @@ export default function App() {
 
       {/* Toast Notification */}
       {toast && <div className="toast-banner">{toast}</div>}
+
+      {/* Modal: City Dossier (Conhecer a Cidade) */}
+      {showCityDossierModal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setShowCityDossierModal(false)}
+        >
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <h2>
+                  <Compass size={16} className="inline-icon" /> Dossiê de{' '}
+                  {currentCity.name}, {currentCity.state}
+                </h2>
+                <span className="muted">
+                  {currentCity.population} • {currentCity.description}
+                </span>
+              </div>
+              <button
+                className="btn-icon-only"
+                onClick={() => setShowCityDossierModal(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="dossier-tabs">
+              <button
+                className={`dossier-tab ${dossierTab === 'profile' ? 'active' : ''}`}
+                onClick={() => setDossierTab('profile')}
+              >
+                Perfil Urbano &amp; Mobilidade
+              </button>
+              <button
+                className={`dossier-tab ${dossierTab === 'poles' ? 'active' : ''}`}
+                onClick={() => setDossierTab('poles')}
+              >
+                Polos Geradores ({currentCity.poles.length})
+              </button>
+            </div>
+
+            {dossierTab === 'profile' ? (
+              <div className="dossier-profile">
+                <div className="dossier-stats-row">
+                  <div className="dossier-stat-box">
+                    <span className="stat-label">Frota Estimada</span>
+                    <strong>{currentCity.profile.carsFleet}</strong>
+                  </div>
+                  <div className="dossier-stat-box">
+                    <span className="stat-label">Topografia</span>
+                    <strong>{currentCity.profile.topography}</strong>
+                  </div>
+                </div>
+
+                <div className="modal-split-box">
+                  <div className="modal-split-head">
+                    <span>Divisão Modal Atual</span>
+                    <span className="muted">
+                      Carro {currentCity.profile.modalSplitCarPct}% • Transporte Público{' '}
+                      {currentCity.profile.modalSplitTransitPct}%
+                    </span>
+                  </div>
+                  <div className="modal-split-bar">
+                    <div
+                      className="split-car"
+                      style={{ width: `${currentCity.profile.modalSplitCarPct}%` }}
+                      title={`Automóvel: ${currentCity.profile.modalSplitCarPct}%`}
+                    />
+                    <div
+                      className="split-transit"
+                      style={{ width: `${currentCity.profile.modalSplitTransitPct}%` }}
+                      title={`Transporte Público: ${currentCity.profile.modalSplitTransitPct}%`}
+                    />
+                  </div>
+                </div>
+
+                <div className="challenges-box">
+                  <div className="panel-title">Principais Desafios</div>
+                  <ul>
+                    {currentCity.profile.mobilityChallenges.map((ch, idx) => (
+                      <li key={idx}>{ch}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            ) : (
+              <div className="poles-list">
+                {currentCity.poles.map((pole) => (
+                  <button
+                    key={pole.id}
+                    className="pole-card"
+                    onClick={() => handleFocusPole(pole)}
+                  >
+                    <div className="pole-card-head">
+                      <strong>{pole.name}</strong>
+                      <span className="pole-cat">{pole.category.toUpperCase()}</span>
+                    </div>
+                    <p className="pole-desc">{pole.description}</p>
+                    <div className="pole-meta">
+                      <span>
+                        ~{pole.dailyTripsGenerated.toLocaleString('pt-BR')} viagens/dia
+                      </span>
+                      <span className="pole-cta">Focar no mapa →</span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Modal: New Map / City Selection */}
       {showNewMapModal && (

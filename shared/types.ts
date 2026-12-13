@@ -1,6 +1,25 @@
 export type TrackElevation = 'underground' | 'street' | 'elevated';
 export type LineMode = 'metro' | 'vlt';
 
+export interface CityPole {
+  id: string;
+  name: string;
+  category: 'centro' | 'universidade' | 'hospital' | 'aeroporto' | 'terminal' | 'polo';
+  lat: number;
+  lng: number;
+  populationWeight: number; // Thousands of people anchored around this district/pole
+  dailyTripsGenerated: number; // Estimated daily travel demand
+  description: string;
+}
+
+export interface CityProfile {
+  carsFleet: string;
+  modalSplitCarPct: number;
+  modalSplitTransitPct: number;
+  topography: string;
+  mobilityChallenges: string[];
+}
+
 export interface CityPreset {
   id: string;
   name: string;
@@ -10,6 +29,19 @@ export interface CityPreset {
   population: string;
   description: string;
   initialBudgetMillions: number;
+  profile: CityProfile;
+  poles: CityPole[];
+}
+
+export interface StationImpact {
+  population5km: number;
+  overlapPct: number;
+  dailyPassengers: number;
+  carsRemovedPerDay: number;
+  constructionCo2Tons: number;
+  annualCo2SavedTons: number;
+  paybackMonths: number;
+  avgTimeSavedMin: number;
 }
 
 export interface Station {
@@ -18,6 +50,7 @@ export interface Station {
   lat: number;
   lng: number;
   createdAt: number;
+  impact?: StationImpact;
 }
 
 export interface LineSegment {

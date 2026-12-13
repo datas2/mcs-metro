@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import {
   ELEVATION_SPECS,
+  type CityPole,
   type Station,
   type TrackElevation,
   type TransitLine,
@@ -23,10 +24,13 @@ interface MetroMapProps {
   activeLine: TransitLine | null;
   stations: Station[];
   lines: TransitLine[];
+  cityPoles?: CityPole[];
+  focusTarget?: { lat: number; lng: number; label: string; key: number } | null;
   connectFromStationId: string | null;
   selectedStationId: string | null;
   simSpeed: number;
   onMapClickAddStation: (lat: number, lng: number) => void;
+  onMapHoverLatLng?: (coords: { lat: number; lng: number } | null) => void;
   onStationClick: (stationId: string) => void;
   onViewChange?: (center: [number, number], zoom: number) => void;
   onTileError?: (style: BaseMapStyle) => void;
@@ -43,10 +47,13 @@ export function MetroMap({
   activeLine,
   stations,
   lines,
+  cityPoles = [],
+  focusTarget = null,
   connectFromStationId,
   selectedStationId,
   simSpeed,
   onMapClickAddStation,
+  onMapHoverLatLng,
   onStationClick,
   onViewChange,
   onTileError,
@@ -54,6 +61,8 @@ export function MetroMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const polesLayerRef = useRef<L.LayerGroup | null>(null);
+  const hoverCircleRef = useRef<L.Circle | null>(null);
   const tracksLayerRef = useRef<L.LayerGroup | null>(null);
   const previewLayerRef = useRef<L.LayerGroup | null>(null);
   const stationsLayerRef = useRef<L.LayerGroup | null>(null);
@@ -71,6 +80,7 @@ export function MetroMap({
     selectedStationId,
     simSpeed,
     onMapClickAddStation,
+    onMapHoverLatLng,
     onStationClick,
     onViewChange,
     onTileError,
@@ -85,6 +95,7 @@ export function MetroMap({
     selectedStationId,
     simSpeed,
     onMapClickAddStation,
+    onMapHoverLatLng,
     onStationClick,
     onViewChange,
     onTileError,
@@ -103,6 +114,7 @@ export function MetroMap({
 
     L.control.zoom({ position: 'bottomright' }).addTo(map);
 
+    polesLayerRef.current = L.layerGroup().addTo(map);
     tracksLayerRef.current = L.layerGroup().addTo(map);
     previewLayerRef.current = L.layerGroup().addTo(map);
     stationsLayerRef.current = L.layerGroup().addTo(map);
@@ -112,6 +124,39 @@ export function MetroMap({
       if (propsRef.current.tool === 'station') {
         propsRef.current.onMapClickAddStation(e.latlng.lat, e.latlng.lng);
       }
+    });
+
+    map.on('mousemove', (e: L.LeafletMouseEvent) => {
+      if (propsRef.current.tool !== 'station') {
+        if (hoverCircleRef.current) {
+          map.removeLayer(hoverCircleRef.current);
+          hoverCircleRef.current = null;
+        }
+        return;
+      }
+
+      if (!hoverCircleRef.current) {
+        hoverCircleRef.current = L.circle(e.latlng, {
+          radius: 5000,
+          color: '#38bdf8',
+          weight: 1.5,
+          dashArray: '6, 6',
+          fillColor: '#38bdf8',
+          fillOpacity: 0.08,
+          interactive: false,
+        }).addTo(map);
+      } else {
+        hoverCircleRef.current.setLatLng(e.latlng);
+      }
+      propsRef.current.onMapHoverLatLng?.({ lat: e.latlng.lat, lng: e.latlng.lng });
+    });
+
+    map.on('mouseout', () => {
+      if (hoverCircleRef.current) {
+        map.removeLayer(hoverCircleRef.current);
+        hoverCircleRef.current = null;
+      }
+      propsRef.current.onMapHoverLatLng?.(null);
     });
 
     map.on('moveend', () => {
@@ -136,13 +181,54 @@ export function MetroMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cityKey]);
 
-  // Update cursor style based on active tool
+  // Update cursor style based on active tool & clear hover circle when leaving station tool
   useEffect(() => {
     const container = containerRef.current;
-    if (!container) return;
-    container.style.cursor =
-      tool === 'station' ? 'crosshair' : tool === 'connect' ? 'pointer' : 'grab';
+    if (container) {
+      container.style.cursor =
+        tool === 'station' ? 'crosshair' : tool === 'connect' ? 'pointer' : 'grab';
+    }
+    if (tool !== 'station') {
+      if (hoverCircleRef.current && mapRef.current) {
+        mapRef.current.removeLayer(hoverCircleRef.current);
+        hoverCircleRef.current = null;
+      }
+      propsRef.current.onMapHoverLatLng?.(null);
+    }
   }, [tool]);
+
+  // Render subtle urban poles (POIs) on the map
+  useEffect(() => {
+    const polesLayer = polesLayerRef.current;
+    if (!polesLayer) return;
+    polesLayer.clearLayers();
+
+    for (const pole of cityPoles) {
+      const icon = L.divIcon({
+        className: 'pole-div-icon',
+        html: `<div class="pole-marker"><span>★</span></div>`,
+        iconSize: [18, 18],
+        iconAnchor: [9, 9],
+      });
+      const marker = L.marker([pole.lat, pole.lng], {
+        icon,
+        zIndexOffset: 150,
+        interactive: true,
+      });
+      marker.bindTooltip(
+        `<strong>${pole.name}</strong><br/>${pole.description}<br/><em>~${pole.dailyTripsGenerated.toLocaleString('pt-BR')} viagens/dia</em>`,
+        { direction: 'top' }
+      );
+      marker.addTo(polesLayer);
+    }
+  }, [cityPoles]);
+
+  // Focus map on a selected pole from the City Dossier
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !focusTarget) return;
+    map.flyTo([focusTarget.lat, focusTarget.lng], 14, { duration: 0.8 });
+  }, [focusTarget]);
 
   // Switch tile layer (Tracestrack Topo + fallbacks)
   useEffect(() => {
