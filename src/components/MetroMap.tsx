@@ -1,12 +1,15 @@
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import {
+  DEFAULT_OPERATING_SCHEDULES,
   DEFAULT_TARIFF_CONFIG,
   ELEVATION_SPECS,
   LINE_MODE_SPECS,
+  STATION_KIND_SPECS,
   type CityPole,
   type CityPreset,
   type LineMode,
+  type ModeOperatingSchedule,
   type Station,
   type TariffConfig,
   type TrackElevation,
@@ -43,6 +46,8 @@ interface MetroMapProps {
   selectedStationId: string | null;
   simSpeed: number;
   tariffConfig?: TariffConfig;
+  operatingSchedules?: Record<LineMode, ModeOperatingSchedule>;
+  showStationLabels?: boolean;
   jumpToYearMinutes?: { value: number; key: number } | null;
   activeEvent?: CityEvent | null;
   highlightedRouteStationIds?: string[];
@@ -73,6 +78,8 @@ export function MetroMap({
   selectedStationId,
   simSpeed,
   tariffConfig = DEFAULT_TARIFF_CONFIG,
+  operatingSchedules = DEFAULT_OPERATING_SCHEDULES,
+  showStationLabels = false,
   jumpToYearMinutes = null,
   activeEvent = null,
   highlightedRouteStationIds = [],
@@ -117,6 +124,8 @@ export function MetroMap({
     selectedStationId,
     simSpeed,
     tariffConfig,
+    operatingSchedules,
+    showStationLabels,
     activeEvent,
     onMapClickAddStation,
     onMapHoverLatLng,
@@ -137,6 +146,8 @@ export function MetroMap({
     selectedStationId,
     simSpeed,
     tariffConfig,
+    operatingSchedules,
+    showStationLabels,
     activeEvent,
     onMapClickAddStation,
     onMapHoverLatLng,
@@ -562,8 +573,7 @@ export function MetroMap({
       const iconHtml = `
         <div class="station-pin ${isHub ? 'is-hub' : ''} ${isTerminal ? 'is-terminal' : ''} ${isBusStop ? 'is-bus-stop' : ''} ${isPier ? 'is-pier' : ''} ${isRegional ? 'is-regional-station' : ''} ${isOrigin ? 'is-origin' : ''} ${isSelected ? 'is-selected' : ''}" style="--ring-color: ${ringColor}">
           <span class="station-dot">${isTerminal ? 'T' : isBusStop ? 'B' : isPier ? 'A' : isRegional ? 'R' : ''}</span>
-          <span class="station-queue-badge" style="display:none">0</span>
-          <span class="station-label">${isTerminal ? '⇄ ' : ''}${station.name}${modesTag ? ` · ${modesTag}` : ''}</span>
+          ${showStationLabels ? `<span class="station-queue-badge" style="display:none">0</span><span class="station-label">${isTerminal ? '⇄ ' : ''}${station.name}${modesTag ? ` · ${modesTag}` : ''}</span>` : ''}
         </div>
       `;
 
@@ -576,6 +586,12 @@ export function MetroMap({
         }),
         zIndexOffset: isOrigin || isSelected ? 600 : 300,
       });
+
+      const kindLabel = STATION_KIND_SPECS[station.kind ?? 'standard'].label;
+      marker.bindTooltip(
+        `<strong>${station.name}</strong><br/>${kindLabel}${modesTag ? ` (${modesTag})` : ''}`,
+        { direction: 'top', offset: [0, -10] }
+      );
 
       marker.on('click', (e: L.LeafletMouseEvent) => {
         L.DomEvent.stopPropagation(e);
@@ -653,6 +669,7 @@ export function MetroMap({
     tool,
     activeElevation,
     highlightedRouteStationIds,
+    showStationLabels,
   ]);
 
   // Smooth bi-directional train animation loop + real-time station queues & line stats
@@ -672,6 +689,8 @@ export function MetroMap({
         stations: curStations,
         simSpeed: curSpeed,
         tariffConfig: curTariff,
+        operatingSchedules: curSchedules,
+        showStationLabels: curShowLabels,
         activeEvent: curEvent,
         onLiveStatsUpdate: emitStats,
       } = propsRef.current;
@@ -690,27 +709,49 @@ export function MetroMap({
         curCity,
         curTariff,
         yearMinutesRef.current,
-        curEvent
+        curEvent,
+        curSchedules
       );
 
-      // Update waiting passenger badges on station pins
+      // Update waiting passenger badges & hover tooltip on station pins
+      const stationsById = new Map<string, Station>();
+      for (const s of curStations) stationsById.set(s.id, s);
+
       for (const [stationId, marker] of stationMarkersRef.current.entries()) {
         const queue = snapshot.stationQueues[stationId];
+        const st = stationsById.get(stationId);
+        if (st) {
+          const kindLabel = STATION_KIND_SPECS[st.kind ?? 'standard'].label;
+          const waitText =
+            queue && queue.waitingCount > 0
+              ? `<br/>${queue.waitingCount} esperando embarque`
+              : '';
+          marker.setTooltipContent(`<strong>${st.name}</strong><br/>${kindLabel}${waitText}`);
+        }
+
         const el = marker.getElement();
         if (!el) continue;
         const pin = el.querySelector('.station-pin') as HTMLElement | null;
-        const badge = el.querySelector('.station-queue-badge') as HTMLElement | null;
-        if (!pin || !badge) continue;
+        if (!pin) continue;
 
         if (!queue || queue.waitingCount === 0) {
-          badge.style.display = 'none';
           pin.classList.remove('queue-high', 'queue-critical');
         } else {
-          badge.style.display = 'inline-flex';
-          badge.textContent = `${queue.waitingCount}`;
-          badge.className = `station-queue-badge level-${queue.demandLevel}`;
           pin.classList.toggle('queue-high', queue.demandLevel === 'high');
           pin.classList.toggle('queue-critical', queue.demandLevel === 'critical');
+        }
+
+        if (curShowLabels) {
+          const badge = el.querySelector('.station-queue-badge') as HTMLElement | null;
+          if (badge) {
+            if (!queue || queue.waitingCount === 0) {
+              badge.style.display = 'none';
+            } else {
+              badge.style.display = 'inline-flex';
+              badge.textContent = `${queue.waitingCount}`;
+              badge.className = `station-queue-badge level-${queue.demandLevel}`;
+            }
+          }
         }
       }
 

@@ -2122,3 +2122,96 @@ body,
 .goal-card p {
   margin: 0;
 }
+
+/* Operating Schedules Editor */
+.schedules-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 8px;
+  max-height: 410px;
+  overflow-y: auto;
+}
+
+.schedule-card {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 9px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.schedule-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.schedule-head > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.schedule-status {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
+}
+
+.schedule-status.open {
+  background: rgba(16, 185, 129, 0.2);
+  color: #34d399;
+}
+
+.schedule-status.closed {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fcd34d;
+}
+
+.schedule-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.day-chips {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+
+.day-chip {
+  padding: 4px 2px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.day-chip.active {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.schedule-hours {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.hour-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}

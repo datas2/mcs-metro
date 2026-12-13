@@ -1,11 +1,14 @@
 import {
+  DEFAULT_OPERATING_SCHEDULES,
   DEFAULT_TARIFF_CONFIG,
   ELEVATION_SPECS,
   INTERCITY_TIER_SPECS,
   getVehicleCapacity,
   getVehicleOperatingCostMillions,
+  isModeOperatingNow,
   type CityPreset,
   type LineMode,
+  type ModeOperatingSchedule,
   type Station,
   type TariffConfig,
   type TrackElevation,
@@ -51,6 +54,7 @@ export interface LineLiveStats {
   headwayMinutes: number;
   multimodalBonusPct: number;
   portOrAirportTag: 'airport' | 'port' | null;
+  isOperating: boolean;
 }
 
 export interface StationLiveQueue {
@@ -113,7 +117,8 @@ export function computeSimulationSnapshot(
   city: CityPreset,
   tariffConfig: TariffConfig = DEFAULT_TARIFF_CONFIG,
   yearMinutes: number = INITIAL_YEAR_MINUTES,
-  activeEvent: CityEvent | null = null
+  activeEvent: CityEvent | null = null,
+  operatingSchedules: Record<LineMode, ModeOperatingSchedule> = DEFAULT_OPERATING_SCHEDULES
 ): SimulationSnapshot {
   const clock = parseYearMinutes(yearMinutes);
   const stationsById = new Map<string, Station>();
@@ -217,9 +222,16 @@ export function computeSimulationSnapshot(
         headwayMinutes: 0,
         multimodalBonusPct: 0,
         portOrAirportTag: null,
+        isOperating: false,
       };
       continue;
     }
+
+    const isOperating = isModeOperatingNow(
+      operatingSchedules[line.mode],
+      clock.dayIndex,
+      clock.hour
+    );
 
     const forwardHops: Hop[] = [];
     const firstStation = stationsById.get(line.stationIds[0]);
@@ -427,12 +439,13 @@ export function computeSimulationSnapshot(
     );
     totalDailyRiders += dailyRiders;
 
-    // Revenue yield per cycle: when integration is enabled, transferring riders pay once
+    // Revenue yield per cycle: when integration is enabled & line is operating
     const transferDiscount =
       tariffConfig.integrationEnabled && multimodalBonusPct > 0 ? 0.84 : 1.0;
-    const lineRevenue =
-      dailyRiders * (lineFareBrl / 5.0) * 0.00014 * transferDiscount +
-      portAirportRevenueBonus;
+    const lineRevenue = isOperating
+      ? dailyRiders * (lineFareBrl / 5.0) * 0.00014 * transferDiscount +
+        portAirportRevenueBonus
+      : 0;
     totalTicketRevenuePerCycle += lineRevenue;
     revenueByModeMillions[line.mode] = Number(
       (revenueByModeMillions[line.mode] + lineRevenue).toFixed(2)
@@ -445,20 +458,19 @@ export function computeSimulationSnapshot(
 
     const peakHourRiders = dailyRiders * 0.115;
     const wave = 1 + 0.14 * Math.sin(simTimeSeconds * 0.25);
-    const activeRiders = Math.max(
-      25,
-      Math.round(((peakHourRiders * avgTripMinutes) / 60) * wave)
-    );
+    const activeRiders = isOperating
+      ? Math.max(25, Math.round(((peakHourRiders * avgTripMinutes) / 60) * wave))
+      : 0;
 
     const trainCapacity = getVehicleCapacity(line);
     const totalLineCapacity = totalTrains * trainCapacity;
-    const occupancyPct = Math.min(
-      140,
-      Math.max(4, Math.round((activeRiders / totalLineCapacity) * 100))
-    );
+    const occupancyPct = isOperating
+      ? Math.min(140, Math.max(4, Math.round((activeRiders / totalLineCapacity) * 100)))
+      : 0;
 
-    const lineOpCost =
-      totalTrains * getVehicleOperatingCostMillions(line);
+    const lineOpCost = isOperating
+      ? totalTrains * getVehicleOperatingCostMillions(line)
+      : 0;
     totalOperatingCostPerCycle += lineOpCost;
     operatingCostByModeMillions[line.mode] = Number(
       (operatingCostByModeMillions[line.mode] + lineOpCost).toFixed(2)
@@ -467,10 +479,12 @@ export function computeSimulationSnapshot(
     totalActiveRiders += activeRiders;
     activeRidersByMode[line.mode] += activeRiders;
     dailyRidersByMode[line.mode] += dailyRiders;
-    activeLineCount += 1;
-    speedSum += oneWayRealMinutes > 0 ? (lineKm / oneWayRealMinutes) * 60 : 0;
-    headwaySum += headwayMinutes;
-    occSum += occupancyPct;
+    if (isOperating) {
+      activeLineCount += 1;
+      speedSum += oneWayRealMinutes > 0 ? (lineKm / oneWayRealMinutes) * 60 : 0;
+      headwaySum += headwayMinutes;
+      occSum += occupancyPct;
+    }
 
     lineStats[line.id] = {
       lineId: line.id,
@@ -481,7 +495,10 @@ export function computeSimulationSnapshot(
       headwayMinutes,
       multimodalBonusPct: Math.min(120, multimodalBonusPct),
       portOrAirportTag,
+      isOperating,
     };
+
+    if (!isOperating) continue;
 
     for (let i = 0; i < totalTrains; i++) {
       const phaseOffset = (i / totalTrains) * roundTripDuration;

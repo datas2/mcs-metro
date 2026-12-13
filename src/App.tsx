@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 import {
   BUS_VEHICLE_SPECS,
+  DEFAULT_OPERATING_SCHEDULES,
   DEFAULT_TARIFF_CONFIG,
   ELEVATION_SPECS,
   INTERCITY_TIER_SPECS,
@@ -43,12 +44,14 @@ import {
   STATION_KIND_SPECS,
   getMaxFleetPerDirection,
   getVehicleCapacity,
+  isModeOperatingNow,
   type BusVehicleType,
   type CityPole,
   type CityPreset,
   type GameNetworkSave,
   type IntercitySpeedTier,
   type LineMode,
+  type ModeOperatingSchedule,
   type Station,
   type StationKind,
   type TariffConfig,
@@ -88,6 +91,7 @@ import {
   MINUTES_PER_DAY,
   MONTHS_SHORT,
   WEEKDAYS_FULL,
+  WEEKDAYS_SHORT,
   compute24hDemandProfile,
   computeWeeklyDemandProfile,
   getDayOfYearForMonthDay,
@@ -195,6 +199,11 @@ export default function App() {
   const [showCityDossierModal, setShowCityDossierModal] = useState<boolean>(false);
   const [showFinanceModal, setShowFinanceModal] = useState<boolean>(false);
   const [showTimeModal, setShowTimeModal] = useState<boolean>(false);
+  const [timeTab, setTimeTab] = useState<'charts' | 'schedules'>('charts');
+  const [operatingSchedules, setOperatingSchedules] = useState<
+    Record<LineMode, ModeOperatingSchedule>
+  >(() => ({ ...DEFAULT_OPERATING_SCHEDULES }));
+  const [showStationLabels, setShowStationLabels] = useState<boolean>(false);
   const [showMetricsModal, setShowMetricsModal] = useState<boolean>(false);
   const [showRouteModal, setShowRouteModal] = useState<boolean>(false);
   const [showEventsModal, setShowEventsModal] = useState<boolean>(false);
@@ -337,6 +346,11 @@ export default function App() {
     [lines]
   );
 
+  const currentClock = useMemo(
+    () => liveStats?.clock ?? parseYearMinutes(INITIAL_YEAR_MINUTES),
+    [liveStats]
+  );
+
   const fleetByMode = useMemo(() => {
     const counts: Record<LineMode, number> = {
       metro: 0,
@@ -351,12 +365,21 @@ export default function App() {
     };
     for (const line of lines) {
       if (line.segments.length === 0) continue;
+      if (
+        !isModeOperatingNow(
+          operatingSchedules[line.mode],
+          currentClock.dayIndex,
+          currentClock.hour
+        )
+      ) {
+        continue;
+      }
       const qty =
         line.mode === 'bus' ? line.trainsPerDirection : line.trainsPerDirection * 2;
       counts[line.mode] += qty;
     }
     return counts;
-  }, [lines]);
+  }, [lines, operatingSchedules, currentClock.dayIndex, currentClock.hour]);
 
   const totalFleetCount = useMemo(
     () =>
@@ -563,11 +586,6 @@ export default function App() {
       { carsRemoved: 0, annualCo2Saved: 0, constructionCo2: 0 }
     );
   }, [stations, currentCity]);
-
-  const currentClock = useMemo(
-    () => liveStats?.clock ?? parseYearMinutes(INITIAL_YEAR_MINUTES),
-    [liveStats]
-  );
 
   const curve24h = useMemo(
     () =>
@@ -1320,6 +1338,7 @@ export default function App() {
       stations,
       lines,
       tariffConfig,
+      operatingSchedules,
       updatedAt: new Date().toISOString(),
     };
 
@@ -1357,6 +1376,7 @@ export default function App() {
       stations,
       lines,
       tariffConfig,
+      operatingSchedules,
     });
     const slug = currentCity.id.replace(/[^a-z0-9-_]/gi, '-');
     downloadTextFile(`${slug}.mcsmetro.json`, content, 'application/json');
@@ -1389,6 +1409,9 @@ export default function App() {
       setStations(imported.stations);
       setLines(imported.lines);
       setTariffConfig(imported.tariffConfig ?? { ...DEFAULT_TARIFF_CONFIG });
+      setOperatingSchedules(
+        imported.operatingSchedules ?? { ...DEFAULT_OPERATING_SCHEDULES }
+      );
       setActiveLineId(imported.lines[0]?.id ?? null);
       setConnectFromStationId(null);
       setSelectedStationId(null);
@@ -1414,6 +1437,9 @@ export default function App() {
     setStations(save.stations);
     setLines(save.lines);
     setTariffConfig(save.tariffConfig ?? { ...DEFAULT_TARIFF_CONFIG });
+    setOperatingSchedules(
+      save.operatingSchedules ?? { ...DEFAULT_OPERATING_SCHEDULES }
+    );
     setActiveLineId(save.lines[0]?.id ?? null);
     setConnectFromStationId(null);
     setSelectedStationId(null);
@@ -1472,6 +1498,8 @@ export default function App() {
         selectedStationId={selectedStationId}
         simSpeed={simSpeed}
         tariffConfig={tariffConfig}
+        operatingSchedules={operatingSchedules}
+        showStationLabels={showStationLabels}
         jumpToYearMinutes={jumpToYearMinutes}
         activeEvent={activeEvent}
         highlightedRouteStationIds={
@@ -2170,13 +2198,25 @@ export default function App() {
                         return (
                           <div className="line-telemetry">
                             <div className="telemetry-row">
-                              <span>
-                                <strong>{lStat.activeRiders.toLocaleString('pt-BR')}</strong>{' '}
-                                usando agora ({formatCompactNumber(lStat.dailyRiders)}/dia)
-                              </span>
-                              <span className={`occ-tag ${occClass}`}>
-                                {lStat.occupancyPct}% uso
-                              </span>
+                              {!lStat.isOperating ? (
+                                <span className="occ-tag high">
+                                  Fora de operação ({operatingSchedules[line.mode].startHour}h–
+                                  {operatingSchedules[line.mode].endHour}h)
+                                </span>
+                              ) : (
+                                <>
+                                  <span>
+                                    <strong>
+                                      {lStat.activeRiders.toLocaleString('pt-BR')}
+                                    </strong>{' '}
+                                    usando agora ({formatCompactNumber(lStat.dailyRiders)}
+                                    /dia)
+                                  </span>
+                                  <span className={`occ-tag ${occClass}`}>
+                                    {lStat.occupancyPct}% uso
+                                  </span>
+                                </>
+                              )}
                             </div>
                             <div className="occ-bar">
                               <div
@@ -2709,10 +2749,10 @@ export default function App() {
         </div>
       )}
 
-      {/* Modal: Time & Demand Flow (24h & Weekly) */}
+      {/* Modal: Time & Demand Flow (24h, Weekly & Operating Schedules) */}
       {showTimeModal && (
         <div className="modal-backdrop" onClick={() => setShowTimeModal(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div>
                 <h2>
@@ -2732,7 +2772,24 @@ export default function App() {
               </button>
             </div>
 
-            <div className="time-presets-row">
+            <div className="dossier-tabs">
+              <button
+                className={`dossier-tab ${timeTab === 'charts' ? 'active' : ''}`}
+                onClick={() => setTimeTab('charts')}
+              >
+                Gráficos &amp; Horário
+              </button>
+              <button
+                className={`dossier-tab ${timeTab === 'schedules' ? 'active' : ''}`}
+                onClick={() => setTimeTab('schedules')}
+              >
+                Funcionamento por Modal
+              </button>
+            </div>
+
+            {timeTab === 'charts' ? (
+              <>
+                <div className="time-presets-row">
               <button
                 className="btn btn-xs btn-ghost"
                 onClick={() => handleJumpClock(0, 8, 0)}
@@ -2882,6 +2939,127 @@ export default function App() {
                 })}
               </div>
             </div>
+              </>
+            ) : (
+              <div className="schedules-list">
+                {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((modeKey) => {
+                  const sched = operatingSchedules[modeKey];
+                  const isOpenNow = isModeOperatingNow(
+                    sched,
+                    currentClock.dayIndex,
+                    currentClock.hour
+                  );
+                  return (
+                    <div key={modeKey} className="schedule-card">
+                      <div className="schedule-head">
+                        <div>
+                          <strong>{LINE_MODE_SPECS[modeKey].shortLabel}</strong>
+                          <span
+                            className={`schedule-status ${isOpenNow ? 'open' : 'closed'}`}
+                          >
+                            {isOpenNow ? 'Em operação agora' : 'Fechado agora'}
+                          </span>
+                        </div>
+                        <label className="toggle-inline">
+                          <input
+                            type="checkbox"
+                            checked={sched.is24h}
+                            onChange={(e) =>
+                              setOperatingSchedules((prev) => ({
+                                ...prev,
+                                [modeKey]: { ...prev[modeKey], is24h: e.target.checked },
+                              }))
+                            }
+                          />
+                          <span>24 horas</span>
+                        </label>
+                      </div>
+
+                      <div className="schedule-controls">
+                        <div className="day-chips">
+                          {WEEKDAYS_SHORT.map((dLabel, dIdx) => {
+                            const active = sched.activeDays.includes(dIdx);
+                            return (
+                              <button
+                                key={dLabel}
+                                type="button"
+                                className={`day-chip ${active ? 'active' : ''}`}
+                                onClick={() =>
+                                  setOperatingSchedules((prev) => {
+                                    const cur = prev[modeKey].activeDays;
+                                    const nextDays = active
+                                      ? cur.filter((x) => x !== dIdx)
+                                      : [...cur, dIdx].sort((a, b) => a - b);
+                                    return {
+                                      ...prev,
+                                      [modeKey]: {
+                                        ...prev[modeKey],
+                                        activeDays: nextDays,
+                                      },
+                                    };
+                                  })
+                                }
+                              >
+                                {dLabel}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {!sched.is24h && (
+                          <div className="schedule-hours">
+                            <label className="hour-label">
+                              Início
+                              <select
+                                className="comp-select"
+                                value={sched.startHour}
+                                onChange={(e) =>
+                                  setOperatingSchedules((prev) => ({
+                                    ...prev,
+                                    [modeKey]: {
+                                      ...prev[modeKey],
+                                      startHour: Number(e.target.value),
+                                    },
+                                  }))
+                                }
+                              >
+                                {Array.from({ length: 24 }, (_, h) => (
+                                  <option key={h} value={h}>
+                                    {String(h).padStart(2, '0')}:00
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label className="hour-label">
+                              Fim
+                              <select
+                                className="comp-select"
+                                value={sched.endHour}
+                                onChange={(e) =>
+                                  setOperatingSchedules((prev) => ({
+                                    ...prev,
+                                    [modeKey]: {
+                                      ...prev[modeKey],
+                                      endHour: Number(e.target.value),
+                                    },
+                                  }))
+                                }
+                              >
+                                {Array.from({ length: 24 }, (_, h) => (
+                                  <option key={h} value={h}>
+                                    {String(h).padStart(2, '0')}:00
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -3692,6 +3870,15 @@ export default function App() {
                   </button>
                 ))}
               </div>
+
+              <label className="toggle-inline">
+                <input
+                  type="checkbox"
+                  checked={showStationLabels}
+                  onChange={(e) => setShowStationLabels(e.target.checked)}
+                />
+                <span>Exibir nomes e filas fixos nos pontos do mapa</span>
+              </label>
 
               <label className="form-label">
                 Tracestrack API Key (opcional)

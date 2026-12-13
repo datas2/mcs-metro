@@ -313,6 +313,7 @@ app.post('/api/saves', async (req, res) => {
       stations: Array.isArray(body.stations) ? body.stations : [],
       lines: Array.isArray(body.lines) ? body.lines : [],
       tariffConfig: body.tariffConfig,
+      operatingSchedules: body.operatingSchedules,
       updatedAt: new Date().toISOString(),
     };
 

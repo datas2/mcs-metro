@@ -1,6 +1,8 @@
 import type {
   CityPreset,
   GameNetworkSave,
+  LineMode,
+  ModeOperatingSchedule,
   Station,
   TariffConfig,
   TransitLine,
@@ -37,6 +39,7 @@ export function buildGameExportJson(params: {
   stations: Station[];
   lines: TransitLine[];
   tariffConfig: TariffConfig;
+  operatingSchedules?: Record<LineMode, ModeOperatingSchedule>;
   yearMinutes?: number;
 }): string {
   const payload: FullGameExportFile = {
@@ -52,6 +55,7 @@ export function buildGameExportJson(params: {
     stations: params.stations,
     lines: params.lines,
     tariffConfig: params.tariffConfig,
+    operatingSchedules: params.operatingSchedules,
     yearMinutes: params.yearMinutes,
     updatedAt: new Date().toISOString(),
   };
@@ -82,6 +86,7 @@ export function parseImportedGameJson(rawText: string): FullGameExportFile {
     stations: parsed.stations,
     lines: parsed.lines,
     tariffConfig: parsed.tariffConfig,
+    operatingSchedules: parsed.operatingSchedules,
     yearMinutes: parsed.yearMinutes,
     updatedAt: parsed.updatedAt || new Date().toISOString(),
   };

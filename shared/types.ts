@@ -401,6 +401,43 @@ export const DEFAULT_TARIFF_CONFIG: TariffConfig = {
   maxFreeIntegrations: 2,
 };
 
+export interface ModeOperatingSchedule {
+  is24h: boolean;
+  startHour: number; // 0..23
+  endHour: number; // 0..23
+  activeDays: number[]; // 0 = Seg ... 6 = Dom
+}
+
+export const DEFAULT_OPERATING_SCHEDULES: Record<LineMode, ModeOperatingSchedule> = {
+  metro: { is24h: false, startHour: 5, endHour: 0, activeDays: [0, 1, 2, 3, 4, 5, 6] },
+  vlt: { is24h: false, startHour: 5, endHour: 23, activeDays: [0, 1, 2, 3, 4, 5, 6] },
+  monorail: { is24h: false, startHour: 5, endHour: 0, activeDays: [0, 1, 2, 3, 4, 5, 6] },
+  bus: { is24h: true, startHour: 0, endHour: 23, activeDays: [0, 1, 2, 3, 4, 5, 6] },
+  brt: { is24h: false, startHour: 5, endHour: 23, activeDays: [0, 1, 2, 3, 4, 5, 6] },
+  trolleybus: { is24h: false, startHour: 5, endHour: 23, activeDays: [0, 1, 2, 3, 4, 5, 6] },
+  cable_car: { is24h: false, startHour: 7, endHour: 21, activeDays: [0, 1, 2, 3, 4, 5, 6] },
+  ferry: { is24h: false, startHour: 6, endHour: 22, activeDays: [0, 1, 2, 3, 4, 5, 6] },
+  intercity: { is24h: false, startHour: 5, endHour: 23, activeDays: [0, 1, 2, 3, 4, 5, 6] },
+};
+
+export function isModeOperatingNow(
+  schedule: ModeOperatingSchedule | undefined,
+  dayIndex: number,
+  hour: number
+): boolean {
+  if (!schedule) return true;
+  if (!schedule.activeDays.includes(dayIndex)) return false;
+  if (schedule.is24h) return true;
+  const s = ((schedule.startHour % 24) + 24) % 24;
+  const e = ((schedule.endHour % 24) + 24) % 24;
+  if (s === e) return true;
+  if (s < e) {
+    return hour >= s && hour < e;
+  }
+  // Overnight schedule (e.g. 22h -> 05h or 05h -> 00h)
+  return hour >= s || hour < e;
+}
+
 export interface GameNetworkSave {
   id: string;
   name: string;
@@ -412,6 +449,7 @@ export interface GameNetworkSave {
   stations: Station[];
   lines: TransitLine[];
   tariffConfig?: TariffConfig;
+  operatingSchedules?: Record<LineMode, ModeOperatingSchedule>;
   updatedAt: string;
 }
 
