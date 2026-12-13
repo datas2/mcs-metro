@@ -2215,3 +2215,50 @@ body,
   font-size: 11px;
   color: var(--text-muted);
 }
+
+/* Streamlined HUD, Finance Pill & Collapsible Side Panels */
+.hud-mini-badge {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.finance-pill {
+  flex-direction: row !important;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+}
+
+.finance-pill-icon {
+  color: #34d399;
+}
+
+.finance-pill-values {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.finance-sub {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.finance-sub.pos {
+  color: #34d399;
+}
+
+.finance-sub.neg {
+  color: #fbbf24;
+}
+
+.left-panel.is-collapsed,
+.right-panel.is-collapsed {
+  width: auto;
+  min-width: 150px;
+  padding: 8px 10px;
+}
