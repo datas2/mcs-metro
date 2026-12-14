@@ -47,6 +47,8 @@ import {
   LINE_MODE_SPECS,
   STATION_KIND_SPECS,
   getMaxFleetPerDirection,
+  getStationBuildCostMillions,
+  getStationRefundMillions,
   getVehicleCapacity,
   isModeOperatingNow,
   type BusVehicleType,
@@ -762,7 +764,10 @@ export default function App() {
   const handleAddStation = useCallback(
     (lat: number, lng: number) => {
       const kindSpec = STATION_KIND_SPECS[newStationKind];
-      const stationCost = kindSpec.costMillions;
+      const stationCost = getStationBuildCostMillions(
+        newStationKind,
+        effectivePreviewMode
+      );
       if (budgetMillions < stationCost) {
         showToast(
           `Orçamento insuficiente para construir ${kindSpec.label} (${formatCurrencyMillions(stationCost)}).`
@@ -811,6 +816,7 @@ export default function App() {
         lat,
         lng,
         kind: newStationKind,
+        buildCostMillions: stationCost,
         createdAt: Date.now(),
         impact,
       };
@@ -1173,7 +1179,10 @@ export default function App() {
     if (selectedStationId === stationId) setSelectedStationId(null);
     if (connectFromStationId === stationId) setConnectFromStationId(null);
     const st = stations.find((s) => s.id === stationId);
-    const refund = STATION_KIND_SPECS[st?.kind ?? 'standard'].refundMillions;
+    const refund = getStationRefundMillions(
+      st?.kind ?? 'standard',
+      st?.buildCostMillions
+    );
     setBudgetMillions((prev) => Number((prev + refund).toFixed(1)));
   };
 
@@ -2156,7 +2165,11 @@ export default function App() {
                 title="Para Metrô, VLT, Monotrilho, BRT, Trólebus e Teleférico"
               >
                 <strong>Estação</strong>
-                <span className="mode-cap">R$ 18 mi</span>
+                <span className="mode-cap">
+                  {formatCurrencyMillions(
+                    getStationBuildCostMillions('standard', effectivePreviewMode)
+                  )}
+                </span>
               </button>
               <button
                 className={`mode-btn ${newStationKind === 'regional_station' ? 'active' : ''}`}
@@ -2225,7 +2238,9 @@ export default function App() {
               Passe o mouse no mapa de <strong>{currentCity.name}</strong> para ver o raio de{' '}
               {formatRadiusLabel(catchmentRadiusMeters)} e clique para criar{' '}
               <strong>{STATION_KIND_SPECS[newStationKind].label}</strong> (
-              {formatCurrencyMillions(STATION_KIND_SPECS[newStationKind].costMillions)}).
+              {formatCurrencyMillions(
+                getStationBuildCostMillions(newStationKind, effectivePreviewMode)
+              )}).
             </div>
 
             {hoverImpact ? (

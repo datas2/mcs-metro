@@ -1,7 +1,7 @@
 import {
   ELEVATION_SPECS,
   LINE_MODE_SPECS,
-  STATION_KIND_SPECS,
+  getStationBuildCostMillions,
   type CityPole,
   type CityPreset,
   type LineMode,
@@ -115,7 +115,8 @@ export function suggestSmartCorridor(
   }
 
   const modeSpec = LINE_MODE_SPECS[mode];
-  const stationCost = chosen.length * STATION_KIND_SPECS[stationKind].costMillions;
+  const stationCost =
+    chosen.length * getStationBuildCostMillions(stationKind, mode);
   let trackCost = 0;
   for (let i = 0; i < chosen.length - 1; i++) {
     const segDist = haversineDistanceKm(chosen[i], chosen[i + 1]);

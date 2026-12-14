@@ -74,6 +74,29 @@ export const STATION_KIND_SPECS = {
         ],
     },
 };
+export const STANDARD_STATION_COST_BY_MODE_MILLIONS = {
+    metro: 32,
+    monorail: 16,
+    vlt: 5.5,
+    brt: 3.5,
+    trolleybus: 1.2,
+    cable_car: 7.5,
+    bus: 0.05,
+    ferry: 4,
+    intercity: 55,
+};
+export function getStationBuildCostMillions(kind, mode) {
+    if (kind === 'standard' && mode) {
+        return STANDARD_STATION_COST_BY_MODE_MILLIONS[mode];
+    }
+    return STATION_KIND_SPECS[kind].costMillions;
+}
+export function getStationRefundMillions(kind, buildCostMillions) {
+    if (typeof buildCostMillions === 'number' && buildCostMillions > 0) {
+        return Number((buildCostMillions * 0.65).toFixed(2));
+    }
+    return STATION_KIND_SPECS[kind].refundMillions;
+}
 export const TRANSPORT_INVESTMENT_PER_CAPITA_BRL = 1200;
 export function calculateCityBudgetMillions(populationCount) {
     const safePop = Math.max(50_000, populationCount);

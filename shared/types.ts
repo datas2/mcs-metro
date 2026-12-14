@@ -108,6 +108,38 @@ export const STATION_KIND_SPECS: Record<StationKind, StationKindSpec> = {
   },
 };
 
+export const STANDARD_STATION_COST_BY_MODE_MILLIONS: Record<LineMode, number> = {
+  metro: 32,
+  monorail: 16,
+  vlt: 5.5,
+  brt: 3.5,
+  trolleybus: 1.2,
+  cable_car: 7.5,
+  bus: 0.05,
+  ferry: 4,
+  intercity: 55,
+};
+
+export function getStationBuildCostMillions(
+  kind: StationKind,
+  mode?: LineMode
+): number {
+  if (kind === 'standard' && mode) {
+    return STANDARD_STATION_COST_BY_MODE_MILLIONS[mode];
+  }
+  return STATION_KIND_SPECS[kind].costMillions;
+}
+
+export function getStationRefundMillions(
+  kind: StationKind,
+  buildCostMillions?: number
+): number {
+  if (typeof buildCostMillions === 'number' && buildCostMillions > 0) {
+    return Number((buildCostMillions * 0.65).toFixed(2));
+  }
+  return STATION_KIND_SPECS[kind].refundMillions;
+}
+
 export interface CityPole {
   id: string;
   name: string;
@@ -188,6 +220,7 @@ export interface Station {
   lat: number;
   lng: number;
   kind?: StationKind;
+  buildCostMillions?: number;
   createdAt: number;
   impact?: StationImpact;
   poiProfile?: StationPoiSummary;
