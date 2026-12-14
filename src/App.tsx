@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeftRight,
   ArrowRight,
   BarChart3,
@@ -10,6 +11,7 @@ import {
   Clock,
   Compass,
   FolderOpen,
+  Landmark,
   Layers,
   Leaf,
   MapPin,
@@ -19,6 +21,7 @@ import {
   Plus,
   Route,
   Settings,
+  Sparkles,
   TrainFront,
   Trash2,
   Undo2,
@@ -49,9 +52,13 @@ import {
   type BusVehicleType,
   type CityPole,
   type CityPreset,
+  type GameDifficultyMode,
   type GameNetworkSave,
   type IntercitySpeedTier,
   type LineMode,
+  type LineSegment,
+  type LoanRecord,
+  type MapVisualLayers,
   type ModeOperatingSchedule,
   type Station,
   type StationKind,
@@ -86,6 +93,10 @@ import {
   parseImportedGameJson,
 } from './utils/exportImport';
 import { findBestTransitRoute } from './utils/pathfinder';
+import {
+  suggestSmartCorridor,
+  type SuggestedCorridor,
+} from './utils/routeAssistant';
 import type { SimulationSnapshot } from './utils/simulation';
 import {
   INITIAL_YEAR_MINUTES,
@@ -212,6 +223,14 @@ export default function App() {
   const [leftCollapsed, setLeftCollapsed] = useState<boolean>(false);
   const [rightCollapsed, setRightCollapsed] = useState<boolean>(false);
   const [photoMode, setPhotoMode] = useState<boolean>(false);
+  const [difficultyMode, setDifficultyMode] = useState<GameDifficultyMode>('realistic');
+  const [loans, setLoans] = useState<LoanRecord[]>([]);
+  const [mapLayers, setMapLayers] = useState<MapVisualLayers>({
+    showDemandHeatmap: false,
+    showCriticalAlerts: true,
+    showTransferFlow: true,
+  });
+  const [suggestedCorridor, setSuggestedCorridor] = useState<SuggestedCorridor | null>(null);
   const [activeEvent, setActiveEvent] = useState<CityEvent | null>(null);
   const [routeOriginId, setRouteOriginId] = useState<string>('');
   const [routeDestId, setRouteDestId] = useState<string>('');
@@ -307,7 +326,7 @@ export default function App() {
     }
   }, [activeLine, activeElevation]);
 
-  // Living economy cycle: apply net ticket revenue - fleet operating cost every 12s
+  // Living economy cycle: apply net ticket revenue + subsidy - op/maintenance - loans every 12s
   useEffect(() => {
     if (simSpeed === 0 || !liveStats) return;
     const hasActiveLines = lines.some((l) => l.segments.length > 0);
@@ -315,13 +334,83 @@ export default function App() {
 
     const intervalMs = Math.max(3000, Math.round(12000 / simSpeed));
     const timer = setInterval(() => {
+      let loanPayment = 0;
+      setLoans((prevLoans) => {
+        if (prevLoans.length === 0) return prevLoans;
+        return prevLoans
+          .map((loan) => {
+            const pay = Math.min(loan.remainingMillions, loan.paymentPerCycleMillions);
+            loanPayment += pay;
+            return {
+              ...loan,
+              remainingMillions: Number((loan.remainingMillions - pay).toFixed(2)),
+            };
+          })
+          .filter((loan) => loan.remainingMillions > 0.05);
+      });
+
       setBudgetMillions((prev) =>
-        Number(Math.max(0, prev + liveStats.economy.netPerCycleMillions).toFixed(1))
+        Number(
+          Math.max(0, prev + liveStats.economy.netPerCycleMillions - loanPayment).toFixed(1)
+        )
+      );
+
+      setLines((prevLines) =>
+        prevLines.map((l) =>
+          l.segments.length > 0
+            ? { ...l, fleetAgeCycles: (l.fleetAgeCycles ?? 0) + 1 }
+            : l
+        )
       );
     }, intervalMs);
 
     return () => clearInterval(timer);
   }, [simSpeed, liveStats, lines]);
+
+  // Dynamic Crises & Events in Realistic mode
+  useEffect(() => {
+    if (difficultyMode !== 'realistic' || simSpeed === 0) return;
+    const hasActiveLines = lines.some((l) => l.segments.length > 0);
+    if (!hasActiveLines || activeEvent) return;
+
+    const triggerMs = Math.max(18000, Math.round(52000 / simSpeed));
+    const timer = setTimeout(() => {
+      const keys = Object.keys(CITY_EVENT_CATALOG) as CityEventType[];
+      const pick = keys[Math.floor(Math.random() * keys.length)];
+      const base = CITY_EVENT_CATALOG[pick];
+      const targetStation =
+        stations.length > 0 ? stations[Math.floor(Math.random() * stations.length)] : null;
+      const targetPole =
+        currentCity.poles.length > 0
+          ? currentCity.poles[Math.floor(Math.random() * currentCity.poles.length)]
+          : null;
+      const targetLat = targetStation?.lat ?? targetPole?.lat ?? currentCity.center[0];
+      const targetLng = targetStation?.lng ?? targetPole?.lng ?? currentCity.center[1];
+      const targetLabel = targetStation?.name ?? targetPole?.name ?? currentCity.name;
+
+      setActiveEvent({
+        ...base,
+        targetLat,
+        targetLng,
+        targetLabel,
+      });
+      showToast(
+        `${base.severity === 'crisis' ? '⚠️ Crise' : '⚡ Evento'}: ${base.title} (${targetLabel})`
+      );
+    }, triggerMs);
+
+    return () => clearTimeout(timer);
+  }, [difficultyMode, simSpeed, lines, activeEvent, stations, currentCity]);
+
+  // Auto-expire active event
+  useEffect(() => {
+    if (!activeEvent || simSpeed === 0) return;
+    const durMs = Math.max(8000, Math.round((activeEvent.durationSec * 1000) / simSpeed));
+    const timer = setTimeout(() => {
+      setActiveEvent(null);
+    }, durMs);
+    return () => clearTimeout(timer);
+  }, [activeEvent, simSpeed]);
 
   const selectedStation = useMemo(
     () => stations.find((s) => s.id === selectedStationId) ?? null,
@@ -1337,6 +1426,208 @@ export default function App() {
     );
   };
 
+  const handleToggleExpress = (lineId: string) => {
+    setLines((prev) =>
+      prev.map((l) => {
+        if (l.id !== lineId) return l;
+        const nextExpress = !l.isExpress;
+        const defaultStops =
+          l.expressStationIds && l.expressStationIds.length > 0
+            ? l.expressStationIds
+            : l.stationIds.length >= 2
+              ? [l.stationIds[0], l.stationIds[l.stationIds.length - 1]]
+              : [];
+        return { ...l, isExpress: nextExpress, expressStationIds: defaultStops };
+      })
+    );
+  };
+
+  const handleToggleExpressStop = (lineId: string, stationId: string) => {
+    setLines((prev) =>
+      prev.map((l) => {
+        if (l.id !== lineId) return l;
+        const current = new Set(l.expressStationIds ?? []);
+        if (current.has(stationId)) current.delete(stationId);
+        else current.add(stationId);
+        return { ...l, expressStationIds: Array.from(current) };
+      })
+    );
+  };
+
+  const handleToggleAutoFleet = (lineId: string) => {
+    setLines((prev) =>
+      prev.map((l) =>
+        l.id === lineId ? { ...l, autoFleetPeak: !l.autoFleetPeak } : l
+      )
+    );
+  };
+
+  const handleTakeLoan = (
+    principalMillions: number,
+    interestRatePct: number,
+    label: string
+  ) => {
+    if (loans.length >= 3) {
+      showToast('Limite de 3 empréstimos ativos simultâneos atingido.');
+      return;
+    }
+    const totalDue = Number((principalMillions * (1 + interestRatePct / 100)).toFixed(1));
+    const paymentPerCycle = Number((totalDue / 25).toFixed(2));
+    const newLoan: LoanRecord = {
+      id: `loan-${Date.now().toString(36)}`,
+      label,
+      principalMillions,
+      remainingMillions: totalDue,
+      interestRatePct,
+      paymentPerCycleMillions: paymentPerCycle,
+    };
+    setLoans((prev) => [...prev, newLoan]);
+    setBudgetMillions((prev) => Number((prev + principalMillions).toFixed(1)));
+    showToast(`Empréstimo de R$ ${principalMillions} mi creditado!`);
+  };
+
+  const handleRepayLoan = (loanId: string) => {
+    const target = loans.find((l) => l.id === loanId);
+    if (!target) return;
+    if (budgetMillions < target.remainingMillions) {
+      showToast('Orçamento insuficiente para quitar este empréstimo.');
+      return;
+    }
+    setBudgetMillions((prev) =>
+      Number((prev - target.remainingMillions).toFixed(1))
+    );
+    setLoans((prev) => prev.filter((l) => l.id !== loanId));
+    showToast(`${target.label} quitado!`);
+  };
+
+  const handleRenewFleet = () => {
+    const activeLines = lines.filter((l) => l.segments.length > 0);
+    if (activeLines.length === 0) {
+      showToast('Nenhuma linha ativa para renovar frota.');
+      return;
+    }
+    const renewCost = Number((activeLines.length * 4.5).toFixed(1));
+    if (budgetMillions < renewCost) {
+      showToast(
+        `Orçamento insuficiente (precisa de R$ ${renewCost.toFixed(1)} mi para renovar a frota).`
+      );
+      return;
+    }
+    setBudgetMillions((prev) => Number((prev - renewCost).toFixed(1)));
+    setLines((prev) => prev.map((l) => ({ ...l, fleetAgeCycles: 0 })));
+    showToast(`Frota renovada (-R$ ${renewCost.toFixed(1)} mi)! Manutenção reduzida.`);
+  };
+
+  const handleSuggestCorridor = () => {
+    const suggestion = suggestSmartCorridor(currentCity, stations, lines);
+    if (!suggestion) {
+      showToast('Não há polos suficientes para sugerir um traçado.');
+      return;
+    }
+    setSuggestedCorridor(suggestion);
+    const firstPole = suggestion.poles[0];
+    if (firstPole) {
+      setFocusTarget({
+        lat: firstPole.lat,
+        lng: firstPole.lng,
+        label: suggestion.title,
+        key: Date.now(),
+      });
+    }
+  };
+
+  const handleApplySuggestedCorridor = (corridor: SuggestedCorridor) => {
+    if (budgetMillions < corridor.estimatedCostMillions) {
+      showToast(
+        `Orçamento insuficiente (precisa de ${formatCurrencyMillions(corridor.estimatedCostMillions)}).`
+      );
+      return;
+    }
+
+    const createdStations: Station[] = [];
+    const lineStationIds: string[] = [];
+    const existingList = [...stations];
+
+    for (const pole of corridor.poles) {
+      const nearby = existingList.find(
+        (s) => haversineDistanceKm(s, pole) <= 0.65
+      );
+      if (nearby) {
+        lineStationIds.push(nearby.id);
+      } else {
+        const st: Station = {
+          id: `st-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+          name: pole.name,
+          lat: pole.lat,
+          lng: pole.lng,
+          kind: corridor.stationKind,
+          createdAt: Date.now(),
+          impact: estimateStationImpact(
+            pole.lat,
+            pole.lng,
+            currentCity,
+            existingList,
+            corridor.elevation,
+            catchmentRadiusMeters,
+            corridor.mode,
+            corridor.stationKind
+          ),
+        };
+        createdStations.push(st);
+        existingList.push(st);
+        lineStationIds.push(st.id);
+      }
+    }
+
+    const segments: LineSegment[] = [];
+    for (let i = 0; i < lineStationIds.length - 1; i++) {
+      const fromSt = existingList.find((s) => s.id === lineStationIds[i]);
+      const toSt = existingList.find((s) => s.id === lineStationIds[i + 1]);
+      if (!fromSt || !toSt) continue;
+      const distKm = Math.max(
+        0.2,
+        haversineDistanceKm(fromSt, toSt)
+      );
+      segments.push({
+        id: `seg-${Date.now().toString(36)}-${i}`,
+        fromStationId: fromSt.id,
+        toStationId: toSt.id,
+        elevation: corridor.elevation,
+        distanceKm: distKm,
+        costMillions: calculateSegmentCostMillions(
+          distKm,
+          corridor.elevation,
+          corridor.mode
+        ),
+      });
+    }
+
+    const modeSpec = LINE_MODE_SPECS[corridor.mode];
+    const nextIdx = lines.length + 1;
+    const newLine: TransitLine = {
+      id: `line-${Date.now().toString(36)}`,
+      name: `${modeSpec.shortLabel} ${corridor.title}`,
+      code: `${modeSpec.defaultPrefix}${nextIdx}`,
+      color: LINE_COLORS[(nextIdx - 1) % LINE_COLORS.length],
+      mode: corridor.mode,
+      stationIds: lineStationIds,
+      segments,
+      trainsPerDirection: 2,
+      autoFleetPeak: true,
+    };
+
+    setBudgetMillions((prev) =>
+      Number((prev - corridor.estimatedCostMillions).toFixed(1))
+    );
+    if (createdStations.length > 0) {
+      setStations((prev) => [...prev, ...createdStations]);
+    }
+    setLines((prev) => [...prev, newLine]);
+    setActiveLineId(newLine.id);
+    setSuggestedCorridor(null);
+    showToast(`Traçado "${newLine.name}" construído com sucesso!`);
+  };
+
   const handleSaveNetwork = async () => {
     const payload: GameNetworkSave = {
       id: saveId,
@@ -1514,6 +1805,7 @@ export default function App() {
         showStationLabels={showStationLabels}
         jumpToYearMinutes={jumpToYearMinutes}
         activeEvent={activeEvent}
+        mapLayers={mapLayers}
         highlightedRouteStationIds={
           simulatedRoute?.reachable ? simulatedRoute.stationPathIds : []
         }
@@ -1557,14 +1849,37 @@ export default function App() {
           <button
             className={`btn btn-sm ${activeEvent ? 'btn-event-active' : 'btn-ghost'}`}
             onClick={() => setShowCityHub(true)}
-            title="Perfil Urbano, Polos, Metas e Eventos da Cidade"
+            title="Perfil Urbano, Polos, Metas, Satisfação e Eventos"
           >
             {activeEvent ? <Zap size={14} /> : <Compass size={14} />}
             Cidade
             <span className="hud-mini-badge">
-              {completedGoalsCount}/{cityGoals.length}
+              {liveStats?.networkMetrics.satisfactionPct ?? 76}% • {completedGoalsCount}/{cityGoals.length}
             </span>
           </button>
+
+          {activeEvent && (
+            <button
+              className={`crisis-banner ${activeEvent.severity === 'crisis' ? '' : 'warning'}`}
+              onClick={() => {
+                if (activeEvent.targetLat !== undefined && activeEvent.targetLng !== undefined) {
+                  setFocusTarget({
+                    lat: activeEvent.targetLat,
+                    lng: activeEvent.targetLng,
+                    label: activeEvent.targetLabel ?? activeEvent.title,
+                    key: Date.now(),
+                  });
+                } else {
+                  setCityTab('events');
+                  setShowCityHub(true);
+                }
+              }}
+              title={`${activeEvent.description} — Clique para focar no mapa`}
+            >
+              <AlertTriangle size={13} />
+              <span>{activeEvent.title}</span>
+            </button>
+          )}
 
           {/* 2. Rede (Métricas + Simular Trajeto A->B) */}
           <button
@@ -1748,6 +2063,46 @@ export default function App() {
               <span>Editar (3)</span>
             </button>
           </div>
+          )}
+
+          {!leftCollapsed && (
+            <>
+              <button
+                className="btn btn-xs btn-ghost"
+                style={{ marginTop: 8, width: '100%' }}
+                onClick={handleSuggestCorridor}
+                title="Analisa os polos geradores sem cobertura e sugere uma nova linha"
+              >
+                <Sparkles size={13} /> Sugerir Traçado Inteligente
+              </button>
+
+              {suggestedCorridor && (
+                <div className="corridor-suggestion-card">
+                  <strong>
+                    {LINE_MODE_SPECS[suggestedCorridor.mode].shortLabel}: {suggestedCorridor.title}
+                  </strong>
+                  <span>
+                    {suggestedCorridor.poles.length} paradas • {suggestedCorridor.totalDistanceKm} km •{' '}
+                    {formatCurrencyMillions(suggestedCorridor.estimatedCostMillions)}
+                  </span>
+                  <span>{suggestedCorridor.reason}</span>
+                  <div className="inline-actions">
+                    <button
+                      className="btn btn-xs btn-primary"
+                      onClick={() => handleApplySuggestedCorridor(suggestedCorridor)}
+                    >
+                      Construir Traçado
+                    </button>
+                    <button
+                      className="btn btn-xs btn-ghost"
+                      onClick={() => setSuggestedCorridor(null)}
+                    >
+                      Dispensar
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </div>
 
@@ -2496,6 +2851,61 @@ export default function App() {
                       </div>
                     );
                   })()}
+
+                  <div
+                    className="inline-actions"
+                    style={{ marginTop: 6 }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      className={`btn btn-xs ${line.autoFleetPeak ? 'btn-primary' : 'btn-ghost'}`}
+                      onClick={() => handleToggleAutoFleet(line.id)}
+                      title="Reforça a frota automaticamente nos horários de pico e reduz na madrugada"
+                    >
+                      Auto-Frota Pico {line.autoFleetPeak ? '✓' : ''}
+                    </button>
+                    {line.stationIds.length >= 3 && (
+                      <button
+                        className={`btn btn-xs ${line.isExpress ? 'btn-primary' : 'btn-ghost'}`}
+                        onClick={() => handleToggleExpress(line.id)}
+                        title="Pula estações intermediárias não marcadas como Parada Expressa"
+                      >
+                        Expresso {line.isExpress ? '✓' : ''}
+                      </button>
+                    )}
+                  </div>
+
+                  {line.isExpress && line.stationIds.length >= 3 && (
+                    <div
+                      className="express-stop-grid"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {Array.from(new Set(line.stationIds)).map((sid, idx, arr) => {
+                        const st = stations.find((s) => s.id === sid);
+                        if (!st) return null;
+                        const isEndpoint = idx === 0 || idx === arr.length - 1;
+                        const isStop =
+                          isEndpoint ||
+                          st.kind === 'terminal' ||
+                          (line.expressStationIds ?? []).includes(sid);
+                        return (
+                          <button
+                            key={sid}
+                            className={`express-stop-chip ${isStop ? 'is-express' : ''}`}
+                            disabled={isEndpoint}
+                            onClick={() => handleToggleExpressStop(line.id, sid)}
+                            title={
+                              isEndpoint
+                                ? 'Terminal da linha (parada obrigatória)'
+                                : 'Clique para alternar parada expressa'
+                            }
+                          >
+                            {st.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -2894,10 +3304,30 @@ export default function App() {
                 </strong>
               </div>
               <div className="dossier-stat-box">
+                <span className="stat-label">Subsídio Municipal</span>
+                <strong className="accent">
+                  +R${' '}
+                  {(liveStats?.economy.subsidyPerCycleMillions ?? 0)
+                    .toFixed(2)
+                    .replace('.', ',')}{' '}
+                  mi
+                </strong>
+              </div>
+              <div className="dossier-stat-box">
                 <span className="stat-label">Custo Frota / Ciclo</span>
                 <strong className="amber">
                   -R${' '}
                   {(liveStats?.economy.operatingCostPerCycleMillions ?? 0)
+                    .toFixed(2)
+                    .replace('.', ',')}{' '}
+                  mi
+                </strong>
+              </div>
+              <div className="dossier-stat-box">
+                <span className="stat-label">Manutenção Frota</span>
+                <strong className="amber">
+                  -R${' '}
+                  {(liveStats?.economy.maintenancePerCycleMillions ?? 0)
                     .toFixed(2)
                     .replace('.', ',')}{' '}
                   mi
@@ -3157,6 +3587,63 @@ export default function App() {
               )}
             </div>
 
+            <div className="finance-section">
+              <div className="panel-header-row">
+                <span className="panel-title">
+                  <Landmark size={13} className="inline-icon" /> Empréstimos &amp; Renovação de Frota
+                </span>
+                <button className="btn btn-xs btn-ghost" onClick={handleRenewFleet}>
+                  Renovar Frota (R$ {(lines.filter((l) => l.segments.length > 0).length * 4.5).toFixed(1)} mi)
+                </button>
+              </div>
+              <div className="loan-grid">
+                <div className="loan-card">
+                  <strong>Linha de Crédito Básica</strong>
+                  <span className="muted">R$ 100 mi • Juros 6%</span>
+                  <button
+                    className="btn btn-xs btn-primary"
+                    onClick={() => handleTakeLoan(100, 6, 'Crédito Básico')}
+                  >
+                    Solicitar R$ 100 mi
+                  </button>
+                </div>
+                <div className="loan-card">
+                  <strong>Fundo Metroviário</strong>
+                  <span className="muted">R$ 300 mi • Juros 8%</span>
+                  <button
+                    className="btn btn-xs btn-primary"
+                    onClick={() => handleTakeLoan(300, 8, 'Fundo Metroviário')}
+                  >
+                    Solicitar R$ 300 mi
+                  </button>
+                </div>
+                <div className="loan-card">
+                  <strong>PAC Mobilidade</strong>
+                  <span className="muted">R$ 600 mi • Juros 10%</span>
+                  <button
+                    className="btn btn-xs btn-primary"
+                    onClick={() => handleTakeLoan(600, 10, 'PAC Mobilidade')}
+                  >
+                    Solicitar R$ 600 mi
+                  </button>
+                </div>
+              </div>
+              {loans.length > 0 && (
+                <div className="express-stop-grid" style={{ marginTop: 8 }}>
+                  {loans.map((loan) => (
+                    <button
+                      key={loan.id}
+                      className="btn btn-xs btn-ghost"
+                      onClick={() => handleRepayLoan(loan.id)}
+                      title="Clique para quitar o saldo devedor"
+                    >
+                      {loan.label}: resta R$ {loan.remainingMillions.toFixed(1)} mi (Quitar)
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="modal-footer">
               <button
                 className="btn btn-primary"
@@ -3400,7 +3887,64 @@ export default function App() {
                 </div>
               </label>
 
-              <div className="modal-footer">
+              <div className="finance-section">
+              <div className="panel-header-row">
+                <span className="panel-title">
+                  <Landmark size={13} className="inline-icon" /> Empréstimos &amp; Renovação de Frota
+                </span>
+                <button className="btn btn-xs btn-ghost" onClick={handleRenewFleet}>
+                  Renovar Frota (R$ {(lines.filter((l) => l.segments.length > 0).length * 4.5).toFixed(1)} mi)
+                </button>
+              </div>
+              <div className="loan-grid">
+                <div className="loan-card">
+                  <strong>Linha de Crédito Básica</strong>
+                  <span className="muted">R$ 100 mi • Juros 6%</span>
+                  <button
+                    className="btn btn-xs btn-primary"
+                    onClick={() => handleTakeLoan(100, 6, 'Crédito Básico')}
+                  >
+                    Solicitar R$ 100 mi
+                  </button>
+                </div>
+                <div className="loan-card">
+                  <strong>Fundo Metroviário</strong>
+                  <span className="muted">R$ 300 mi • Juros 8%</span>
+                  <button
+                    className="btn btn-xs btn-primary"
+                    onClick={() => handleTakeLoan(300, 8, 'Fundo Metroviário')}
+                  >
+                    Solicitar R$ 300 mi
+                  </button>
+                </div>
+                <div className="loan-card">
+                  <strong>PAC Mobilidade</strong>
+                  <span className="muted">R$ 600 mi • Juros 10%</span>
+                  <button
+                    className="btn btn-xs btn-primary"
+                    onClick={() => handleTakeLoan(600, 10, 'PAC Mobilidade')}
+                  >
+                    Solicitar R$ 600 mi
+                  </button>
+                </div>
+              </div>
+              {loans.length > 0 && (
+                <div className="express-stop-grid" style={{ marginTop: 8 }}>
+                  {loans.map((loan) => (
+                    <button
+                      key={loan.id}
+                      className="btn btn-xs btn-ghost"
+                      onClick={() => handleRepayLoan(loan.id)}
+                      title="Clique para quitar o saldo devedor"
+                    >
+                      {loan.label}: resta R$ {loan.remainingMillions.toFixed(1)} mi (Quitar)
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="modal-footer">
                 <button
                   type="button"
                   className="btn btn-ghost"
@@ -3480,6 +4024,49 @@ export default function App() {
                 <span>Exibir nomes e filas fixos nos pontos do mapa</span>
               </label>
 
+              <div className="panel-title" style={{ marginTop: 6 }}>
+                Camadas de Vida no Mapa
+              </div>
+              <label className="toggle-inline">
+                <input
+                  type="checkbox"
+                  checked={mapLayers.showDemandHeatmap}
+                  onChange={(e) =>
+                    setMapLayers((prev) => ({
+                      ...prev,
+                      showDemandHeatmap: e.target.checked,
+                    }))
+                  }
+                />
+                <span>Heatmap de demanda e polos geradores</span>
+              </label>
+              <label className="toggle-inline">
+                <input
+                  type="checkbox"
+                  checked={mapLayers.showCriticalAlerts}
+                  onChange={(e) =>
+                    setMapLayers((prev) => ({
+                      ...prev,
+                      showCriticalAlerts: e.target.checked,
+                    }))
+                  }
+                />
+                <span>Alerta pulsante em estações críticas (&gt;85% lotação)</span>
+              </label>
+              <label className="toggle-inline">
+                <input
+                  type="checkbox"
+                  checked={mapLayers.showTransferFlow}
+                  onChange={(e) =>
+                    setMapLayers((prev) => ({
+                      ...prev,
+                      showTransferFlow: e.target.checked,
+                    }))
+                  }
+                />
+                <span>Indicador de fluxo de baldeação em integrações</span>
+              </label>
+
               <label className="form-label">
                 Tracestrack API Key (opcional)
                 <input
@@ -3491,7 +4078,64 @@ export default function App() {
                 />
               </label>
 
-              <div className="modal-footer">
+              <div className="finance-section">
+              <div className="panel-header-row">
+                <span className="panel-title">
+                  <Landmark size={13} className="inline-icon" /> Empréstimos &amp; Renovação de Frota
+                </span>
+                <button className="btn btn-xs btn-ghost" onClick={handleRenewFleet}>
+                  Renovar Frota (R$ {(lines.filter((l) => l.segments.length > 0).length * 4.5).toFixed(1)} mi)
+                </button>
+              </div>
+              <div className="loan-grid">
+                <div className="loan-card">
+                  <strong>Linha de Crédito Básica</strong>
+                  <span className="muted">R$ 100 mi • Juros 6%</span>
+                  <button
+                    className="btn btn-xs btn-primary"
+                    onClick={() => handleTakeLoan(100, 6, 'Crédito Básico')}
+                  >
+                    Solicitar R$ 100 mi
+                  </button>
+                </div>
+                <div className="loan-card">
+                  <strong>Fundo Metroviário</strong>
+                  <span className="muted">R$ 300 mi • Juros 8%</span>
+                  <button
+                    className="btn btn-xs btn-primary"
+                    onClick={() => handleTakeLoan(300, 8, 'Fundo Metroviário')}
+                  >
+                    Solicitar R$ 300 mi
+                  </button>
+                </div>
+                <div className="loan-card">
+                  <strong>PAC Mobilidade</strong>
+                  <span className="muted">R$ 600 mi • Juros 10%</span>
+                  <button
+                    className="btn btn-xs btn-primary"
+                    onClick={() => handleTakeLoan(600, 10, 'PAC Mobilidade')}
+                  >
+                    Solicitar R$ 600 mi
+                  </button>
+                </div>
+              </div>
+              {loans.length > 0 && (
+                <div className="express-stop-grid" style={{ marginTop: 8 }}>
+                  {loans.map((loan) => (
+                    <button
+                      key={loan.id}
+                      className="btn btn-xs btn-ghost"
+                      onClick={() => handleRepayLoan(loan.id)}
+                      title="Clique para quitar o saldo devedor"
+                    >
+                      {loan.label}: resta R$ {loan.remainingMillions.toFixed(1)} mi (Quitar)
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="modal-footer">
                 <button
                   className="btn btn-primary"
                   onClick={() => handleSaveTracestrackKey(tracestrackKey)}
@@ -3511,6 +4155,16 @@ export default function App() {
             activeTab={cityTab}
             onTabChange={setCityTab}
             goals={cityGoals}
+            satisfactionPct={liveStats?.networkMetrics.satisfactionPct ?? 76}
+            difficultyMode={difficultyMode}
+            onChangeDifficultyMode={(mode) => {
+              setDifficultyMode(mode);
+              showToast(
+                mode === 'realistic'
+                  ? 'Modo Realista ativado: crises e clima dinâmicos.'
+                  : 'Modo Livre/Relaxado ativado: sem crises automáticas.'
+              );
+            }}
             activeEvent={activeEvent}
             onToggleEvent={(ev) => {
               setActiveEvent(ev);

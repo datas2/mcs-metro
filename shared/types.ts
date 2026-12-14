@@ -250,6 +250,27 @@ export interface TransitLine {
   wagons?: number; // 2..8 for metro, 1..4 for vlt, 2..6 for monorail, 4..12 for intercity, 1..3 for cable_car
   busType?: BusVehicleType;
   intercityTier?: IntercitySpeedTier;
+  isExpress?: boolean;
+  expressStationIds?: string[];
+  autoFleetPeak?: boolean;
+  fleetAgeCycles?: number;
+}
+
+export type GameDifficultyMode = 'relaxed' | 'realistic';
+
+export interface LoanRecord {
+  id: string;
+  label: string;
+  principalMillions: number;
+  remainingMillions: number;
+  interestRatePct: number;
+  paymentPerCycleMillions: number;
+}
+
+export interface MapVisualLayers {
+  showDemandHeatmap: boolean;
+  showCriticalAlerts: boolean;
+  showTransferFlow: boolean;
 }
 
 export function getVehicleCapacity(

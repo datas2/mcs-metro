@@ -1,5 +1,5 @@
 import { CheckCircle2, Compass, Trophy, X, Zap } from 'lucide-react';
-import type { CityPole, CityPreset } from '../../../shared/types';
+import type { CityPole, CityPreset, GameDifficultyMode } from '../../../shared/types';
 import {
   CITY_EVENT_CATALOG,
   type CityEvent,
@@ -14,6 +14,9 @@ interface CityHubModalProps {
   activeTab: CityHubTab;
   onTabChange: (tab: CityHubTab) => void;
   goals: CityGoal[];
+  satisfactionPct: number;
+  difficultyMode: GameDifficultyMode;
+  onChangeDifficultyMode: (mode: GameDifficultyMode) => void;
   activeEvent: CityEvent | null;
   onToggleEvent: (ev: CityEvent | null) => void;
   onFocusPole: (pole: CityPole) => void;
@@ -25,6 +28,9 @@ export default function CityHubModal({
   activeTab,
   onTabChange,
   goals,
+  satisfactionPct,
+  difficultyMode,
+  onChangeDifficultyMode,
   activeEvent,
   onToggleEvent,
   onFocusPole,
@@ -81,6 +87,17 @@ export default function CityHubModal({
         {activeTab === 'profile' && (
           <div className="dossier-profile">
             <div className="dossier-stats-row">
+              <div className="dossier-stat-box">
+                <span className="stat-label">Satisfação Popular</span>
+                <strong>
+                  {satisfactionPct}%{' '}
+                  {satisfactionPct >= 75
+                    ? '(Ótima — subsídio ativo)'
+                    : satisfactionPct >= 55
+                      ? '(Regular)'
+                      : '(Crítica)'}
+                </strong>
+              </div>
               <div className="dossier-stat-box">
                 <span className="stat-label">Frota Estimada</span>
                 <strong>{city.profile.carsFleet}</strong>
@@ -176,9 +193,24 @@ export default function CityHubModal({
 
         {activeTab === 'events' && (
           <div className="modal-form">
+            <div className="segmented" style={{ marginBottom: 6 }}>
+              <button
+                className={difficultyMode === 'realistic' ? 'active' : ''}
+                onClick={() => onChangeDifficultyMode('realistic')}
+              >
+                Modo Realista (Crises & Clima)
+              </button>
+              <button
+                className={difficultyMode === 'relaxed' ? 'active' : ''}
+                onClick={() => onChangeDifficultyMode('relaxed')}
+              >
+                Modo Livre / Relaxado
+              </button>
+            </div>
             <p className="muted">
-              Eventos ocorrem automaticamente de tempos em tempos, mas você também pode
-              ativar ou encerrar um evento manualmente:
+              {difficultyMode === 'realistic'
+                ? 'Crises, clima e picos surpresa ocorrem automaticamente e exigem resposta rápida.'
+                : 'Crises automáticas desativadas. Você pode ativar eventos manualmente abaixo:'}
             </p>
             <div className="events-list">
               {(Object.keys(CITY_EVENT_CATALOG) as CityEventType[]).map((evKey) => {

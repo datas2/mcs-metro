@@ -55,6 +55,8 @@ export interface LineLiveStats {
   multimodalBonusPct: number;
   portOrAirportTag: 'airport' | 'port' | null;
   isOperating: boolean;
+  effectiveTrainsPerDirection: number;
+  isExpress: boolean;
 }
 
 export interface StationLiveQueue {
@@ -67,7 +69,9 @@ export interface StationLiveQueue {
 
 export interface EconomySnapshot {
   revenuePerCycleMillions: number;
+  subsidyPerCycleMillions: number;
   operatingCostPerCycleMillions: number;
+  maintenancePerCycleMillions: number;
   netPerCycleMillions: number;
   totalDailyRiders: number;
   revenueByModeMillions: Record<LineMode, number>;
@@ -83,6 +87,7 @@ export interface NetworkPerformanceMetrics {
   avgHeadwayMinutes: number;
   avgOccupancyPct: number;
   multimodalIntegrationPct: number;
+  satisfactionPct: number;
 }
 
 export interface SimulationSnapshot {
@@ -149,6 +154,7 @@ export function computeSimulationSnapshot(
 
   let totalDailyRiders = 0;
   let totalOperatingCostPerCycle = 0;
+  let totalMaintenancePerCycle = 0;
   let totalTicketRevenuePerCycle = 0;
   let totalTerminalIntegrationBonus = 0;
   let totalActiveRiders = 0;
@@ -223,6 +229,8 @@ export function computeSimulationSnapshot(
         multimodalBonusPct: 0,
         portOrAirportTag: null,
         isOperating: false,
+        effectiveTrainsPerDirection: line.trainsPerDirection,
+        isExpress: Boolean(line.isExpress),
       };
       continue;
     }
@@ -240,6 +248,12 @@ export function computeSimulationSnapshot(
 
     const isCircular =
       line.stationIds.length >= 3 && firstStation.id === lastStation.id;
+    const isExpress = Boolean(line.isExpress);
+    const expressStops = new Set<string>([
+      firstStation.id,
+      lastStation.id,
+      ...(line.expressStationIds ?? []),
+    ]);
     let oneWayRealMinutes = 0;
 
     for (const seg of line.segments) {
@@ -257,6 +271,9 @@ export function computeSimulationSnapshot(
               : line.mode === 'trolleybus'
                 ? 38
                 : ELEVATION_SPECS[seg.elevation].maxSpeedKmh;
+      if (isExpress) {
+        speedKmh = Math.round(speedKmh * 1.18);
+      }
       if (
         activeEvent &&
         seg.elevation === 'street' &&
@@ -264,10 +281,22 @@ export function computeSimulationSnapshot(
       ) {
         speedKmh = Math.max(12, Math.round(speedKmh * activeEvent.surfaceSpeedFactor));
       }
+      if (
+        activeEvent?.id === 'power_outage' &&
+        (line.mode === 'metro' ||
+          line.mode === 'vlt' ||
+          line.mode === 'monorail' ||
+          line.mode === 'trolleybus' ||
+          line.mode === 'intercity')
+      ) {
+        speedKmh = Math.max(18, Math.round(speedKmh * 0.8));
+      }
       const effectiveKmPerSec = (speedKmh / 3600) * 14;
-      const travelTimeSec = Math.max(2.2, seg.distanceKm / effectiveKmPerSec);
-      const dwellTimeSec = line.mode === 'metro' ? 1.4 : line.mode === 'bus' ? 0.9 : 1.1;
-      const realSegMin = (seg.distanceKm / speedKmh) * 60 + 0.6;
+      const travelTimeSec = Math.max(2.0, seg.distanceKm / effectiveKmPerSec);
+      const baseDwell = line.mode === 'metro' ? 1.4 : line.mode === 'bus' ? 0.9 : 1.1;
+      const stopsAtTo = !isExpress || expressStops.has(to.id) || to.kind === 'terminal';
+      const dwellTimeSec = stopsAtTo ? baseDwell : 0.05;
+      const realSegMin = (seg.distanceKm / speedKmh) * 60 + (stopsAtTo ? 0.6 : 0.12);
       oneWayRealMinutes += realSegMin;
 
       forwardHops.push({
@@ -306,9 +335,22 @@ export function computeSimulationSnapshot(
     const roundTripDuration = roundTripHops.reduce((acc, h) => acc + h.totalTimeSec, 0);
     if (roundTripDuration <= 0) continue;
 
+    let effectiveTrainsPerDirection = line.trainsPerDirection;
+    if (line.autoFleetPeak) {
+      const isPeakHour =
+        (clock.hour >= 7 && clock.hour <= 9) ||
+        (clock.hour >= 17 && clock.hour <= 19);
+      const isLateNight = clock.hour >= 0 && clock.hour <= 4;
+      if (isPeakHour) {
+        effectiveTrainsPerDirection = Math.min(28, Math.ceil(line.trainsPerDirection * 1.35));
+      } else if (isLateNight) {
+        effectiveTrainsPerDirection = Math.max(1, Math.floor(line.trainsPerDirection * 0.6));
+      }
+    }
+
     const totalTrains = isUnidirectional
-      ? Math.max(1, line.trainsPerDirection)
-      : Math.max(2, line.trainsPerDirection * 2);
+      ? Math.max(1, effectiveTrainsPerDirection)
+      : Math.max(2, effectiveTrainsPerDirection * 2);
     const headwaySec = roundTripDuration / totalTrains;
     const cycleRealMinutes = isUnidirectional ? oneWayRealMinutes : oneWayRealMinutes * 2;
     const headwayMinutes = Math.max(
@@ -471,7 +513,11 @@ export function computeSimulationSnapshot(
     const lineOpCost = isOperating
       ? totalTrains * getVehicleOperatingCostMillions(line)
       : 0;
+    const lineMaintCost = isOperating
+      ? totalTrains * (0.04 + Math.min(0.12, (line.fleetAgeCycles ?? 0) * 0.004))
+      : 0;
     totalOperatingCostPerCycle += lineOpCost;
+    totalMaintenancePerCycle += lineMaintCost;
     operatingCostByModeMillions[line.mode] = Number(
       (operatingCostByModeMillions[line.mode] + lineOpCost).toFixed(2)
     );
@@ -496,6 +542,8 @@ export function computeSimulationSnapshot(
       multimodalBonusPct: Math.min(120, multimodalBonusPct),
       portOrAirportTag,
       isOperating,
+      effectiveTrainsPerDirection,
+      isExpress,
     };
 
     if (!isOperating) continue;
@@ -608,6 +656,44 @@ export function computeSimulationSnapshot(
     };
   }
 
+  const avgSpeedKmh = activeLineCount > 0 ? Math.round(speedSum / activeLineCount) : 0;
+  const avgHeadwayMinutes =
+    activeLineCount > 0 ? Number((headwaySum / activeLineCount).toFixed(1)) : 0;
+  const avgOccupancyPct = activeLineCount > 0 ? Math.round(occSum / activeLineCount) : 0;
+
+  // Popular Satisfaction Index (0-100%)
+  let satisfactionScore = activeLineCount > 0 ? 76 : 65;
+  if (avgOccupancyPct > 85) {
+    satisfactionScore -= (avgOccupancyPct - 85) * 0.65;
+  }
+  if (activeLineCount > 0) {
+    if (avgHeadwayMinutes <= 6) satisfactionScore += 8;
+    else if (avgHeadwayMinutes > 14) {
+      satisfactionScore -= Math.min(18, (avgHeadwayMinutes - 14) * 1.5);
+    }
+  }
+  const refFare =
+    tariffConfig.pricingMode === 'unified'
+      ? tariffConfig.unifiedFareBrl
+      : tariffConfig.faresByModeBrl.metro;
+  if (refFare <= 5.5) satisfactionScore += 4;
+  else satisfactionScore -= Math.min(15, (refFare - 5.5) * 2.5);
+  if (tariffConfig.integrationEnabled) satisfactionScore += 5;
+  if (activeEvent?.severity === 'crisis') satisfactionScore -= 6;
+  const satisfactionPct = Math.max(15, Math.min(100, Math.round(satisfactionScore)));
+
+  // Municipal subsidy unlocked by high satisfaction (>= 68%)
+  const subsidyPerCycleMillions =
+    activeLineCount > 0 && satisfactionPct >= 68
+      ? Number(
+          (((satisfactionPct - 60) / 40) * 3.8 + Math.min(2.5, activeLineCount * 0.35)).toFixed(2)
+        )
+      : 0;
+
+  if (activeEvent?.id === 'track_works' && activeLineCount > 0) {
+    totalMaintenancePerCycle += 0.35;
+  }
+
   // Economy calculation per 15s simulation cycle
   const revenuePerCycleMillions = Number(
     (
@@ -616,8 +702,14 @@ export function computeSimulationSnapshot(
     ).toFixed(2)
   );
   const operatingCostPerCycleMillions = Number(totalOperatingCostPerCycle.toFixed(2));
+  const maintenancePerCycleMillions = Number(totalMaintenancePerCycle.toFixed(2));
   const netPerCycleMillions = Number(
-    (revenuePerCycleMillions - operatingCostPerCycleMillions).toFixed(2)
+    (
+      revenuePerCycleMillions +
+      subsidyPerCycleMillions -
+      operatingCostPerCycleMillions -
+      maintenancePerCycleMillions
+    ).toFixed(2)
   );
 
   const connectedStations = stations.filter((s) => (stationLinesMap.get(s.id)?.length ?? 0) > 0);
@@ -636,7 +728,9 @@ export function computeSimulationSnapshot(
     stationQueues,
     economy: {
       revenuePerCycleMillions,
+      subsidyPerCycleMillions,
       operatingCostPerCycleMillions,
+      maintenancePerCycleMillions,
       netPerCycleMillions,
       totalDailyRiders,
       revenueByModeMillions,
@@ -647,15 +741,11 @@ export function computeSimulationSnapshot(
       totalDailyRiders,
       activeRidersByMode,
       dailyRidersByMode,
-      avgSpeedKmh:
-        activeLineCount > 0 ? Math.round(speedSum / activeLineCount) : 0,
-      avgHeadwayMinutes:
-        activeLineCount > 0
-          ? Number((headwaySum / activeLineCount).toFixed(1))
-          : 0,
-      avgOccupancyPct:
-        activeLineCount > 0 ? Math.round(occSum / activeLineCount) : 0,
+      avgSpeedKmh,
+      avgHeadwayMinutes,
+      avgOccupancyPct,
       multimodalIntegrationPct,
+      satisfactionPct,
     },
   };
 }

@@ -1,7 +1,13 @@
 import type { CityPreset, LineMode, Station, TransitLine } from '../../shared/types';
 import { hasPortOrAirportConnection } from './poiEngine';
 
-export type CityEventType = 'heavy_rain' | 'festival' | 'stadium_game' | 'holiday';
+export type CityEventType =
+  | 'heavy_rain'
+  | 'festival'
+  | 'stadium_game'
+  | 'holiday'
+  | 'track_works'
+  | 'power_outage';
 
 export interface CityEvent {
   id: CityEventType;
@@ -11,6 +17,10 @@ export interface CityEvent {
   railBoostMultiplier: number;
   surfaceSpeedFactor: number;
   durationSec: number;
+  severity?: 'info' | 'warning' | 'crisis';
+  targetLat?: number;
+  targetLng?: number;
+  targetLabel?: string;
 }
 
 export const CITY_EVENT_CATALOG: Record<CityEventType, CityEvent> = {
@@ -23,6 +33,7 @@ export const CITY_EVENT_CATALOG: Record<CityEventType, CityEvent> = {
     railBoostMultiplier: 1.35,
     surfaceSpeedFactor: 0.78,
     durationSec: 45,
+    severity: 'warning',
   },
   festival: {
     id: 'festival',
@@ -33,6 +44,7 @@ export const CITY_EVENT_CATALOG: Record<CityEventType, CityEvent> = {
     railBoostMultiplier: 1.45,
     surfaceSpeedFactor: 0.92,
     durationSec: 45,
+    severity: 'info',
   },
   stadium_game: {
     id: 'stadium_game',
@@ -43,6 +55,7 @@ export const CITY_EVENT_CATALOG: Record<CityEventType, CityEvent> = {
     railBoostMultiplier: 1.35,
     surfaceSpeedFactor: 0.9,
     durationSec: 40,
+    severity: 'info',
   },
   holiday: {
     id: 'holiday',
@@ -53,6 +66,29 @@ export const CITY_EVENT_CATALOG: Record<CityEventType, CityEvent> = {
     railBoostMultiplier: 0.85,
     surfaceSpeedFactor: 1.08,
     durationSec: 45,
+    severity: 'info',
+  },
+  track_works: {
+    id: 'track_works',
+    title: 'Obras na Via',
+    description:
+      'Intervenção viária reduz velocidade em superfície (-25%) e aumenta manutenção temporária.',
+    demandMultiplier: 1.05,
+    railBoostMultiplier: 1.15,
+    surfaceSpeedFactor: 0.75,
+    durationSec: 38,
+    severity: 'crisis',
+  },
+  power_outage: {
+    id: 'power_outage',
+    title: 'Pane Elétrica Local',
+    description:
+      'Oscilação de energia reduz velocidade ferroviária/trólebus em 20% até estabilização.',
+    demandMultiplier: 1.08,
+    railBoostMultiplier: 0.88,
+    surfaceSpeedFactor: 0.86,
+    durationSec: 32,
+    severity: 'crisis',
   },
 };
 

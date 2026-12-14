@@ -9,6 +9,7 @@ import {
   type CityPole,
   type CityPreset,
   type LineMode,
+  type MapVisualLayers,
   type ModeOperatingSchedule,
   type Station,
   type TariffConfig,
@@ -51,6 +52,7 @@ interface MetroMapProps {
   jumpToYearMinutes?: { value: number; key: number } | null;
   activeEvent?: CityEvent | null;
   highlightedRouteStationIds?: string[];
+  mapLayers?: MapVisualLayers;
   onMapClickAddStation: (lat: number, lng: number) => void;
   onMapHoverLatLng?: (coords: { lat: number; lng: number } | null) => void;
   onStationClick: (stationId: string) => void;
@@ -83,6 +85,11 @@ export function MetroMap({
   jumpToYearMinutes = null,
   activeEvent = null,
   highlightedRouteStationIds = [],
+  mapLayers = {
+    showDemandHeatmap: false,
+    showCriticalAlerts: true,
+    showTransferFlow: true,
+  },
   onMapClickAddStation,
   onMapHoverLatLng,
   onStationClick,
@@ -93,12 +100,15 @@ export function MetroMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const heatmapLayerRef = useRef<L.LayerGroup | null>(null);
   const polesLayerRef = useRef<L.LayerGroup | null>(null);
   const hoverCircleRef = useRef<L.Circle | null>(null);
   const tracksLayerRef = useRef<L.LayerGroup | null>(null);
   const previewLayerRef = useRef<L.LayerGroup | null>(null);
   const stationsLayerRef = useRef<L.LayerGroup | null>(null);
   const stationMarkersRef = useRef<Map<string, L.Marker>>(new Map());
+  const alertMarkersRef = useRef<Map<string, L.Marker>>(new Map());
+  const alertsLayerRef = useRef<L.LayerGroup | null>(null);
   const trainsLayerRef = useRef<L.LayerGroup | null>(null);
   const trainMarkersRef = useRef<Map<string, L.Marker>>(new Map());
   const yearMinutesRef = useRef<number>(INITIAL_YEAR_MINUTES);
@@ -127,6 +137,7 @@ export function MetroMap({
     operatingSchedules,
     showStationLabels,
     activeEvent,
+    mapLayers,
     onMapClickAddStation,
     onMapHoverLatLng,
     onStationClick,
@@ -149,6 +160,7 @@ export function MetroMap({
     operatingSchedules,
     showStationLabels,
     activeEvent,
+    mapLayers,
     onMapClickAddStation,
     onMapHoverLatLng,
     onStationClick,
@@ -170,9 +182,11 @@ export function MetroMap({
 
     L.control.zoom({ position: 'bottomright' }).addTo(map);
 
+    heatmapLayerRef.current = L.layerGroup().addTo(map);
     polesLayerRef.current = L.layerGroup().addTo(map);
     tracksLayerRef.current = L.layerGroup().addTo(map);
     previewLayerRef.current = L.layerGroup().addTo(map);
+    alertsLayerRef.current = L.layerGroup().addTo(map);
     stationsLayerRef.current = L.layerGroup().addTo(map);
     trainsLayerRef.current = L.layerGroup().addTo(map);
 
@@ -672,6 +686,57 @@ export function MetroMap({
     showStationLabels,
   ]);
 
+  // Render demand heatmap layer when toggled on
+  useEffect(() => {
+    const heatmapLayer = heatmapLayerRef.current;
+    if (!heatmapLayer) return;
+    heatmapLayer.clearLayers();
+
+    if (!mapLayers.showDemandHeatmap) return;
+
+    const maxTrips = Math.max(
+      1,
+      ...cityPoles.map((p) => p.dailyTripsGenerated)
+    );
+    for (const pole of cityPoles) {
+      const intensity = Math.min(1, pole.dailyTripsGenerated / maxTrips);
+      const radiusMeters = 550 + intensity * 1400;
+      const color =
+        intensity >= 0.72 ? '#ef4444' : intensity >= 0.4 ? '#f59e0b' : '#38bdf8';
+
+      // Outer soft glow
+      L.circle([pole.lat, pole.lng], {
+        radius: radiusMeters,
+        stroke: false,
+        fillColor: color,
+        fillOpacity: 0.14 + intensity * 0.14,
+        interactive: false,
+      }).addTo(heatmapLayer);
+
+      // Inner core
+      L.circle([pole.lat, pole.lng], {
+        radius: radiusMeters * 0.45,
+        stroke: false,
+        fillColor: color,
+        fillOpacity: 0.22 + intensity * 0.16,
+        interactive: false,
+      }).addTo(heatmapLayer);
+    }
+
+    for (const st of stations) {
+      const daily = st.impact?.dailyPassengers ?? 0;
+      if (daily <= 0) continue;
+      const norm = Math.min(1, daily / 35000);
+      L.circle([st.lat, st.lng], {
+        radius: 360 + norm * 650,
+        stroke: false,
+        fillColor: norm >= 0.65 ? '#f97316' : '#22d3ee',
+        fillOpacity: 0.18 + norm * 0.12,
+        interactive: false,
+      }).addTo(heatmapLayer);
+    }
+  }, [mapLayers.showDemandHeatmap, cityPoles, stations]);
+
   // Smooth bi-directional train animation loop + real-time station queues & line stats
   useEffect(() => {
     let rafId = 0;
@@ -692,6 +757,7 @@ export function MetroMap({
         operatingSchedules: curSchedules,
         showStationLabels: curShowLabels,
         activeEvent: curEvent,
+        mapLayers: curMapLayers,
         onLiveStatsUpdate: emitStats,
       } = propsRef.current;
 
@@ -758,6 +824,58 @@ export function MetroMap({
       if (emitStats && now - lastHudSyncTs >= 650) {
         lastHudSyncTs = now;
         emitStats(snapshot);
+      }
+
+      // Render critical crowding alerts (>85% / critical queue) & multimodal transfer flow rings
+      const alertsLayer = alertsLayerRef.current;
+      if (alertsLayer) {
+        const desiredRings = new Map<string, { lat: number; lng: number; kind: 'critical' | 'transfer' }>();
+        for (const st of curStations) {
+          const queue = snapshot.stationQueues[st.id];
+          if (!queue) continue;
+          if (curMapLayers.showCriticalAlerts && queue.demandLevel === 'critical') {
+            desiredRings.set(st.id, { lat: st.lat, lng: st.lng, kind: 'critical' });
+          } else if (
+            curMapLayers.showTransferFlow &&
+            curSpeed > 0 &&
+            (queue.integratedModesCount >= 2 || (queue.isTerminal && queue.waitingCount > 0))
+          ) {
+            desiredRings.set(st.id, { lat: st.lat, lng: st.lng, kind: 'transfer' });
+          }
+        }
+
+        for (const [sid, marker] of alertMarkersRef.current.entries()) {
+          if (!desiredRings.has(sid)) {
+            alertsLayer.removeLayer(marker);
+            alertMarkersRef.current.delete(sid);
+          }
+        }
+
+        for (const [sid, info] of desiredRings.entries()) {
+          const existing = alertMarkersRef.current.get(sid);
+          const cls =
+            info.kind === 'critical' ? 'map-critical-ring' : 'map-transfer-ring';
+          if (!existing) {
+            const icon = L.divIcon({
+              className: 'map-ring-icon',
+              html: `<div class="${cls}"></div>`,
+              iconSize: [38, 38],
+              iconAnchor: [19, 19],
+            });
+            const m = L.marker([info.lat, info.lng], {
+              icon,
+              interactive: false,
+              zIndexOffset: 400,
+            }).addTo(alertsLayer);
+            alertMarkersRef.current.set(sid, m);
+          } else {
+            const el = existing.getElement();
+            const ring = el?.firstElementChild as HTMLElement | null;
+            if (ring && ring.className !== cls) {
+              ring.className = cls;
+            }
+          }
+        }
       }
 
       const trainsLayer = trainsLayerRef.current;
