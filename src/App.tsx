@@ -172,6 +172,17 @@ function createId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+interface HistorySnapshot {
+  label: string;
+  stations: Station[];
+  lines: TransitLine[];
+  budgetMillions: number;
+  activeLineId: string | null;
+  connectFromStationId: string | null;
+}
+
+const MAX_HISTORY_STEPS = 50;
+
 export default function App() {
   const [cities, setCities] = useState<CityPreset[]>([DEFAULT_CITY]);
   const [currentCity, setCurrentCity] = useState<CityPreset>(DEFAULT_CITY);
@@ -236,9 +247,8 @@ export default function App() {
   const [activeEvent, setActiveEvent] = useState<CityEvent | null>(null);
   const [routeOriginId, setRouteOriginId] = useState<string>('');
   const [routeDestId, setRouteDestId] = useState<string>('');
-  const [connectionHistory, setConnectionHistory] = useState<
-    Array<{ lineId: string; segmentId: string }>
-  >([]);
+  const [undoStack, setUndoStack] = useState<HistorySnapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<HistorySnapshot[]>([]);
   const [jumpToYearMinutes, setJumpToYearMinutes] = useState<{
     value: number;
     key: number;
@@ -291,6 +301,22 @@ export default function App() {
   const showToast = useCallback((msg: string) => {
     setToast(msg);
   }, []);
+
+  const pushUndoSnapshot = useCallback(
+    (label: string) => {
+      const snapshot: HistorySnapshot = {
+        label,
+        stations,
+        lines,
+        budgetMillions,
+        activeLineId,
+        connectFromStationId,
+      };
+      setUndoStack((prev) => [...prev.slice(-(MAX_HISTORY_STEPS - 1)), snapshot]);
+      setRedoStack([]);
+    },
+    [stations, lines, budgetMillions, activeLineId, connectFromStationId]
+  );
 
   useEffect(() => {
     if (!toast) return;
@@ -741,6 +767,8 @@ export default function App() {
     setBudgetMillions(city.initialBudgetMillions);
     setStations([]);
     setLines([]);
+    setUndoStack([]);
+    setRedoStack([]);
     setActiveLineId(null);
     setConnectFromStationId(null);
     setSelectedStationId(null);
@@ -774,6 +802,8 @@ export default function App() {
         );
         return;
       }
+
+      pushUndoSnapshot(`Criação de ${kindSpec.label}`);
 
       const elevForImpact: TrackElevation =
         effectivePreviewMode === 'bus' || effectivePreviewMode === 'trolleybus'
@@ -1089,6 +1119,7 @@ export default function App() {
         costMillions,
       };
 
+      pushUndoSnapshot(`Conexão em ${targetLine.code}`);
       setLines((prev) =>
         prev.map((l) => {
           if (l.id !== targetLine.id) return l;
@@ -1104,10 +1135,6 @@ export default function App() {
       );
 
       setBudgetMillions((prev) => Number((prev - costMillions).toFixed(1)));
-      setConnectionHistory((prev) => [
-        ...prev,
-        { lineId: targetLine.id, segmentId: newSegment.id },
-      ]);
       // Recompute connected stations' impact using the actual line mode & elevation
       setStations((prev) =>
         prev.map((s) => {
@@ -1175,10 +1202,11 @@ export default function App() {
       showToast('Remova os trechos ligados a esta estação antes de excluí-la.');
       return;
     }
+    const st = stations.find((s) => s.id === stationId);
+    pushUndoSnapshot(`Exclusão de ${st?.name ?? 'estação'}`);
     setStations((prev) => prev.filter((s) => s.id !== stationId));
     if (selectedStationId === stationId) setSelectedStationId(null);
     if (connectFromStationId === stationId) setConnectFromStationId(null);
-    const st = stations.find((s) => s.id === stationId);
     const refund = getStationRefundMillions(
       st?.kind ?? 'standard',
       st?.buildCostMillions
@@ -1212,6 +1240,7 @@ export default function App() {
       busType: newLineMode === 'bus' ? newLineBusType : undefined,
       intercityTier: newLineMode === 'intercity' ? newLineIntercityTier : undefined,
     };
+    pushUndoSnapshot(`Criação da linha ${created.code}`);
     setLines((prev) => [...prev, created]);
     setBudgetMillions((prev) => Number((prev - setupCost).toFixed(2)));
     setActiveLineId(created.id);
@@ -1231,6 +1260,7 @@ export default function App() {
   const handleUndoLastSegment = (lineId: string) => {
     const line = lines.find((l) => l.id === lineId);
     if (!line || line.segments.length === 0) return;
+    pushUndoSnapshot(`Remoção de trecho em ${line.code}`);
     const removed = line.segments[line.segments.length - 1];
     const remainingSegs = line.segments.slice(0, -1);
 
@@ -1247,53 +1277,74 @@ export default function App() {
       )
     );
     setBudgetMillions((prev) => Number((prev + removed.costMillions * 0.8).toFixed(1)));
-    setConnectionHistory((prev) =>
-      prev.filter((item) => item.segmentId !== removed.id)
-    );
     showToast('Último trecho desfeito (reembolso de 80%).');
   };
 
-  const handleGlobalUndoConnection = useCallback(() => {
-    if (connectionHistory.length > 0) {
-      const last = connectionHistory[connectionHistory.length - 1];
-      const line = lines.find((l) => l.id === last.lineId);
-      if (line && line.segments.some((s) => s.id === last.segmentId)) {
-        const segIdx = line.segments.findIndex((s) => s.id === last.segmentId);
-        const removed = line.segments[segIdx];
-        const remainingSegs = line.segments.filter((s) => s.id !== last.segmentId);
-        const nextStationIds =
-          remainingSegs.length === 0
-            ? []
-            : [remainingSegs[0].fromStationId, ...remainingSegs.map((s) => s.toStationId)];
-
-        setLines((prev) =>
-          prev.map((l) =>
-            l.id === line.id
-              ? { ...l, segments: remainingSegs, stationIds: nextStationIds }
-              : l
-          )
-        );
-        setConnectionHistory((prev) => prev.slice(0, -1));
-        setBudgetMillions((prev) =>
-          Number((prev + removed.costMillions * 0.8).toFixed(1))
-        );
-        setConnectFromStationId(
-          nextStationIds.length > 0
-            ? nextStationIds[nextStationIds.length - 1]
-            : null
-        );
-        showToast(
-          `Conexão desfeita em ${line.code} (Ctrl+Z • reembolso de 80%).`
-        );
-        return;
-      }
+  const handleUndo = useCallback(() => {
+    if (undoStack.length === 0) {
+      showToast('Nada para desfazer.');
+      return;
     }
+    const target = undoStack[undoStack.length - 1];
+    const currentSnapshot: HistorySnapshot = {
+      label: target.label,
+      stations,
+      lines,
+      budgetMillions,
+      activeLineId,
+      connectFromStationId,
+    };
+    setUndoStack((prev) => prev.slice(0, -1));
+    setRedoStack((prev) => [...prev.slice(-(MAX_HISTORY_STEPS - 1)), currentSnapshot]);
+    setStations(target.stations);
+    setLines(target.lines);
+    setBudgetMillions(target.budgetMillions);
+    setActiveLineId(target.activeLineId);
+    setConnectFromStationId(target.connectFromStationId);
+    setSelectedStationId(null);
+    showToast(`Desfeito: ${target.label} (Ctrl+Z • 100% restaurado).`);
+  }, [
+    undoStack,
+    stations,
+    lines,
+    budgetMillions,
+    activeLineId,
+    connectFromStationId,
+    showToast,
+  ]);
 
-    // Fallback: undo last segment of activeLine if history stack is empty (e.g., loaded save)
-    if (activeLine && activeLine.segments.length > 0) {
-      handleUndoLastSegment(activeLine.id);
+  const handleRedo = useCallback(() => {
+    if (redoStack.length === 0) {
+      showToast('Nada para refazer.');
+      return;
     }
-  }, [connectionHistory, lines, activeLine, showToast]);
+    const target = redoStack[redoStack.length - 1];
+    const currentSnapshot: HistorySnapshot = {
+      label: target.label,
+      stations,
+      lines,
+      budgetMillions,
+      activeLineId,
+      connectFromStationId,
+    };
+    setRedoStack((prev) => prev.slice(0, -1));
+    setUndoStack((prev) => [...prev.slice(-(MAX_HISTORY_STEPS - 1)), currentSnapshot]);
+    setStations(target.stations);
+    setLines(target.lines);
+    setBudgetMillions(target.budgetMillions);
+    setActiveLineId(target.activeLineId);
+    setConnectFromStationId(target.connectFromStationId);
+    setSelectedStationId(null);
+    showToast(`Refeito: ${target.label} (Ctrl+Y).`);
+  }, [
+    redoStack,
+    stations,
+    lines,
+    budgetMillions,
+    activeLineId,
+    connectFromStationId,
+    showToast,
+  ]);
 
   const simulatedRoute = useMemo(() => {
     if (!showNetworkHub || networkTab !== 'route' || !routeOriginId || !routeDestId) {
@@ -1349,7 +1400,14 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         if (inInput) return;
         e.preventDefault();
-        handleGlobalUndoConnection();
+        handleUndo();
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))
+      ) {
+        if (inInput) return;
+        e.preventDefault();
+        handleRedo();
       } else if (!inInput && e.key === '1') {
         setTool('station');
         setConnectFromStationId(null);
@@ -1370,11 +1428,12 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleGlobalUndoConnection, photoMode, ensureLineExistsOrOpenModal]);
+  }, [handleUndo, handleRedo, photoMode, ensureLineExistsOrOpenModal]);
 
   const handleDeleteLine = (lineId: string) => {
     const line = lines.find((l) => l.id === lineId);
     if (!line) return;
+    pushUndoSnapshot(`Exclusão da linha ${line.code}`);
 
     const remainingLines = lines.filter((l) => l.id !== lineId);
     const usedByOtherLines = new Set<string>();
@@ -1625,6 +1684,7 @@ export default function App() {
       autoFleetPeak: true,
     };
 
+    pushUndoSnapshot(`Traçado sugerido (${corridor.title})`);
     setBudgetMillions((prev) =>
       Number((prev - corridor.estimatedCostMillions).toFixed(1))
     );
@@ -1727,6 +1787,8 @@ export default function App() {
       setActiveLineId(imported.lines[0]?.id ?? null);
       setConnectFromStationId(null);
       setSelectedStationId(null);
+      setUndoStack([]);
+      setRedoStack([]);
       setShowFileHub(false);
       showToast(`Arquivo "${file.name}" importado com sucesso!`);
     } catch (err) {
@@ -1755,6 +1817,8 @@ export default function App() {
     setActiveLineId(save.lines[0]?.id ?? null);
     setConnectFromStationId(null);
     setSelectedStationId(null);
+    setUndoStack([]);
+    setRedoStack([]);
     setShowFileHub(false);
     showToast(`Mapa "${save.name}" carregado!`);
   };
