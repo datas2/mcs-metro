@@ -3,18 +3,18 @@
 DEV_URL := http://localhost:5173
 PROD_URL := http://localhost:3001
 
-help: ## Mostra os comandos disponíveis
-	@echo "MCS Metro — Comandos de desenvolvimento"
+help: ## Show available commands
+	@echo "MCS Metro — Development Commands"
 	@echo ""
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36mmake %-14s\033[0m %s\n", $$1, $$2}'
 
-install: ## Instala as dependências npm
+install: ## Install npm dependencies
 	npm install
 
-dev: ## Inicia o servidor Node.js e o frontend Vite em modo desenvolvimento
+dev: ## Start Node.js server and Vite frontend in dev mode
 	npm run dev
 
-chrome: ## Inicia em desenvolvimento e abre no Google Chrome
+chrome: ## Start dev mode and open in Google Chrome
 	@( \
 		for i in $$(seq 1 30); do \
 			if curl -s $(DEV_URL) >/dev/null 2>&1; then \
@@ -27,7 +27,7 @@ chrome: ## Inicia em desenvolvimento e abre no Google Chrome
 	) & \
 	npm run dev
 
-edge: ## Inicia em desenvolvimento e abre no Microsoft Edge
+edge: ## Start dev mode and open in Microsoft Edge
 	@( \
 		for i in $$(seq 1 30); do \
 			if curl -s $(DEV_URL) >/dev/null 2>&1; then \
@@ -40,7 +40,7 @@ edge: ## Inicia em desenvolvimento e abre no Microsoft Edge
 	) & \
 	npm run dev
 
-browser: ## Inicia em desenvolvimento e abre no navegador padrão
+browser: ## Start dev mode and open in default browser
 	@( \
 		for i in $$(seq 1 30); do \
 			if curl -s $(DEV_URL) >/dev/null 2>&1; then \
@@ -53,24 +53,24 @@ browser: ## Inicia em desenvolvimento e abre no navegador padrão
 	) & \
 	npm run dev
 
-typecheck: ## Verifica tipos TypeScript (frontend e backend)
+typecheck: ## Run TypeScript typecheck (frontend and backend)
 	npm run typecheck
 
-build: ## Gera o build de produção (dist e dist-server)
+build: ## Build production bundles (dist and dist-server)
 	npm run build
 
-check: typecheck build ## Roda verificação de tipos e build completo
+check: typecheck build ## Run typecheck and full production build
 
-prod: build ## Compila e sobe o servidor Node.js em modo produção (porta 3001)
+prod: build ## Build and start Node.js server in production mode (port 3001)
 	npm start
 
-prod-chrome: build ## Sobe em produção e abre no Google Chrome
+prod-chrome: build ## Start production server and open in Google Chrome
 	@(sleep 1.5 && open -a "Google Chrome" $(PROD_URL)) & \
 	npm start
 
-prod-edge: build ## Sobe em produção e abre no Microsoft Edge
+prod-edge: build ## Start production server and open in Microsoft Edge
 	@(sleep 1.5 && open -a "Microsoft Edge" $(PROD_URL)) & \
 	npm start
 
-clean: ## Remove artefatos de build
+clean: ## Remove build artifacts
 	rm -rf dist dist-server

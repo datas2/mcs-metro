@@ -119,7 +119,7 @@ export function getMonthSeasonalFactor(monthIndex: number): number {
 
 export function getPoiSeasonalFactor(category: PoiCategory, monthIndex: number): number {
   if (category === 'school') {
-    if (monthIndex === 0 || monthIndex === 6) return 0.35; // Férias escolares
+    if (monthIndex === 0 || monthIndex === 6) return 0.35; // School holidays
     return 1.05;
   }
   if (category === 'mall' || category === 'shop') {

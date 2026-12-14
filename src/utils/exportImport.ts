@@ -71,7 +71,7 @@ export function parseImportedGameJson(rawText: string): FullGameExportFile {
     !Array.isArray(parsed.stations) ||
     !Array.isArray(parsed.lines)
   ) {
-    throw new Error('Arquivo inválido: não é um mapa compatível com o MCS Metro.');
+    throw new Error('Invalid file: not a compatible MCS Metro map.');
   }
   return {
     version: parsed.version ?? 1,

@@ -483,7 +483,7 @@ export function MetroMap({
             { sticky: true }
           );
         } else if (seg.elevation === 'aerial') {
-          // Cable car / Teleférico: taut cable + periodic dashed highlight
+          // Cable car: taut cable + periodic dashed highlight
           L.polyline(latlngs, {
             color: '#0f172a',
             weight: 5,
@@ -525,7 +525,7 @@ export function MetroMap({
             { sticky: true }
           );
         } else {
-          // Street level (superfície)
+          // Street level
           L.polyline(latlngs, {
             color: '#ffffff',
             weight: 7,

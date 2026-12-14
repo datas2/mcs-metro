@@ -33,7 +33,7 @@ app.get('/api/cities', (_req, res) => {
 app.post('/api/pois/station', async (req, res) => {
     const body = req.body;
     if (typeof body?.lat !== 'number' || typeof body?.lng !== 'number') {
-        res.status(400).json({ error: 'Coordenadas inválidas.' });
+        res.status(400).json({ error: 'Invalid coordinates.' });
         return;
     }
     const summary = await fetchStationPoiSummary(body.lat, body.lng, CACHE_DIR);
@@ -55,7 +55,7 @@ app.get('/api/cities/search', async (req, res) => {
             signal: AbortSignal.timeout(5000),
         });
         if (!response.ok) {
-            res.status(502).json({ error: 'Falha ao consultar OpenStreetMap Nominatim.' });
+            res.status(502).json({ error: 'Failed to query OpenStreetMap Nominatim.' });
             return;
         }
         const raw = (await response.json());
@@ -81,13 +81,13 @@ app.get('/api/cities/search', async (req, res) => {
     }
     catch (err) {
         console.error('Nominatim search error:', err);
-        res.status(502).json({ error: 'Erro ao buscar cidade no OpenStreetMap.' });
+        res.status(502).json({ error: 'Failed to search city on OpenStreetMap.' });
     }
 });
 app.post('/api/cities/custom', async (req, res) => {
     const body = req.body;
     if (!body?.name || typeof body.lat !== 'number' || typeof body.lng !== 'number') {
-        res.status(400).json({ error: 'Nome, latitude e longitude são obrigatórios.' });
+        res.status(400).json({ error: 'Name, latitude, and longitude are required.' });
         return;
     }
     const { name, lat, lng } = body;
@@ -226,7 +226,7 @@ app.get('/api/saves', async (_req, res) => {
     }
     catch (err) {
         console.error('Failed to list saves:', err);
-        res.status(500).json({ error: 'Falha ao listar mapas salvos.' });
+        res.status(500).json({ error: 'Failed to list saved maps.' });
     }
 });
 app.post('/api/saves', async (req, res) => {
@@ -234,12 +234,12 @@ app.post('/api/saves', async (req, res) => {
         await ensureSavesDir();
         const body = req.body;
         if (!body || !body.id || !body.cityId || !body.cityName) {
-            res.status(400).json({ error: 'Dados inválidos para salvar o mapa.' });
+            res.status(400).json({ error: 'Invalid payload for saving map.' });
             return;
         }
         const safeId = sanitizeId(body.id);
         if (!safeId) {
-            res.status(400).json({ error: 'ID inválido.' });
+            res.status(400).json({ error: 'Invalid ID.' });
             return;
         }
         const saveRecord = {
@@ -261,7 +261,7 @@ app.post('/api/saves', async (req, res) => {
     }
     catch (err) {
         console.error('Failed to save network:', err);
-        res.status(500).json({ error: 'Falha ao salvar mapa.' });
+        res.status(500).json({ error: 'Failed to save map.' });
     }
 });
 app.delete('/api/saves/:id', async (req, res) => {
@@ -269,7 +269,7 @@ app.delete('/api/saves/:id', async (req, res) => {
         await ensureSavesDir();
         const safeId = sanitizeId(req.params.id);
         if (!safeId) {
-            res.status(400).json({ error: 'ID inválido.' });
+            res.status(400).json({ error: 'Invalid ID.' });
             return;
         }
         const target = path.join(SAVES_DIR, `${safeId}.json`);
@@ -278,11 +278,11 @@ app.delete('/api/saves/:id', async (req, res) => {
     }
     catch (err) {
         if (err?.code === 'ENOENT') {
-            res.status(404).json({ error: 'Mapa salvo não encontrado.' });
+            res.status(404).json({ error: 'Saved map not found.' });
             return;
         }
         console.error('Failed to delete save:', err);
-        res.status(500).json({ error: 'Falha ao remover mapa.' });
+        res.status(500).json({ error: 'Failed to delete saved map.' });
     }
 });
 if (process.env.NODE_ENV === 'production') {

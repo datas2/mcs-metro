@@ -409,12 +409,12 @@ export const ELEVATION_SPECS = {
     },
 };
 export const LINE_COLORS = [
-    '#2563eb', // Azul
-    '#dc2626', // Vermelho
-    '#16a34a', // Verde
-    '#eab308', // Amarelo
-    '#9333ea', // Lilás
-    '#ea580c', // Laranja
-    '#0891b2', // Ciano
-    '#db2777', // Rosa
+    '#2563eb', // Blue
+    '#dc2626', // Red
+    '#16a34a', // Green
+    '#eab308', // Yellow
+    '#9333ea', // Purple
+    '#ea580c', // Orange
+    '#0891b2', // Cyan
+    '#db2777', // Pink
 ];
