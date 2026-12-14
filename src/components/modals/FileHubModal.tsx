@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { CityPreset, GameNetworkSave } from '../../../shared/types';
 import { formatCurrencyMillions } from '../../utils/geo';
+import type { Language } from '../../utils/i18n';
 
 export type FileHubTab = 'saves' | 'new_map';
 
@@ -25,6 +26,7 @@ interface CitySearchCandidate {
 }
 
 interface FileHubModalProps {
+  lang?: Language;
   activeTab: FileHubTab;
   onTabChange: (tab: FileHubTab) => void;
   currentCity: CityPreset;
@@ -48,6 +50,7 @@ interface FileHubModalProps {
 }
 
 export default function FileHubModal({
+  lang = 'pt',
   activeTab,
   onTabChange,
   currentCity,
@@ -76,7 +79,8 @@ export default function FileHubModal({
       <div className="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>
-            <FolderOpen size={16} className="inline-icon" /> Arquivo &amp; Mapas
+            <FolderOpen size={16} className="inline-icon" />{' '}
+            {lang === 'en' ? 'File & Maps' : 'Arquivo & Mapas'}
           </h2>
           <button className="btn-icon-only" onClick={onClose}>
             <X size={18} />
@@ -88,7 +92,7 @@ export default function FileHubModal({
             className={`dossier-tab ${activeTab === 'saves' ? 'active' : ''}`}
             onClick={() => onTabChange('saves')}
           >
-            Salvar, Abrir &amp; Exportar
+            {lang === 'en' ? 'Save, Open & Export' : 'Salvar, Abrir & Exportar'}
           </button>
           <button
             className={`dossier-tab ${activeTab === 'new_map' ? 'active' : ''}`}

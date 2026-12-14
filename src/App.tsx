@@ -10,7 +10,9 @@ import {
   ChevronRight,
   Clock,
   Compass,
+  Download,
   FolderOpen,
+  Globe,
   Landmark,
   Layers,
   Leaf,
@@ -94,6 +96,26 @@ import {
   downloadTextFile,
   parseImportedGameJson,
 } from './utils/exportImport';
+import {
+  cacheCustomCityInDb,
+  clearAutosaveFromDb,
+  deleteSavedGameFromDb,
+  getCachedCustomCitiesFromDb,
+  listSavedGamesFromDb,
+  loadAutosaveFromDb,
+  loadUndoHistoryFromDb,
+  saveAutosaveToDb,
+  saveGameToDb,
+  saveUndoHistoryToDb,
+  type AutosaveRecord,
+} from './utils/browserDb';
+import {
+  detectInitialLanguage,
+  getModeLabel,
+  persistLanguage,
+  t,
+  type Language,
+} from './utils/i18n';
 import { findBestTransitRoute } from './utils/pathfinder';
 import {
   suggestSmartCorridor,
@@ -236,6 +258,9 @@ export default function App() {
   const [leftCollapsed, setLeftCollapsed] = useState<boolean>(false);
   const [rightCollapsed, setRightCollapsed] = useState<boolean>(false);
   const [photoMode, setPhotoMode] = useState<boolean>(false);
+  const [lang, setLang] = useState<Language>(() => detectInitialLanguage());
+  const [resumeCandidate, setResumeCandidate] = useState<AutosaveRecord | null>(null);
+  const [showSaveDownloadPrompt, setShowSaveDownloadPrompt] = useState<boolean>(false);
   const [difficultyMode, setDifficultyMode] = useState<GameDifficultyMode>('realistic');
   const [loans, setLoans] = useState<LoanRecord[]>([]);
   const [mapLayers, setMapLayers] = useState<MapVisualLayers>({
@@ -324,7 +349,7 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  // Fetch cities from Node.js backend
+  // Fetch cities from Node.js backend + merge cached custom cities & check IndexedDB autosave
   useEffect(() => {
     fetch('/api/cities')
       .then((res) => res.json())
@@ -338,7 +363,68 @@ export default function App() {
       .catch(() => {
         // Keep fallback DEFAULT_CITY if offline
       });
+
+    getCachedCustomCitiesFromDb().then((cachedCities) => {
+      if (cachedCities.length > 0) {
+        setCities((prev) => {
+          const existingIds = new Set(prev.map((c) => c.id));
+          const extra = cachedCities.filter((c) => !existingIds.has(c.id));
+          return extra.length > 0 ? [...prev, ...extra] : prev;
+        });
+      }
+    });
+
+    (async () => {
+      const savedList = await listSavedGamesFromDb();
+      setSavedMaps(savedList);
+      const autosave = await loadAutosaveFromDb();
+      if (autosave && (autosave.stations.length > 0 || autosave.lines.length > 0)) {
+        setResumeCandidate(autosave);
+      } else if (
+        savedList.length > 0 &&
+        (savedList[0].stations.length > 0 || savedList[0].lines.length > 0)
+      ) {
+        setResumeCandidate(savedList[0]);
+      }
+    })();
   }, []);
+
+  // Continuous debounced autosave to IndexedDB
+  useEffect(() => {
+    if (resumeCandidate) return;
+    if (stations.length === 0 && lines.length === 0) return;
+
+    const timer = setTimeout(() => {
+      saveAutosaveToDb({
+        city: currentCity,
+        center: mapCenter,
+        zoom: mapZoom,
+        budgetMillions,
+        stations,
+        lines,
+        tariffConfig,
+        operatingSchedules,
+      }).catch(() => undefined);
+    }, 1500);
+
+    return () => clearTimeout(timer);
+  }, [
+    resumeCandidate,
+    currentCity,
+    mapCenter,
+    mapZoom,
+    budgetMillions,
+    stations,
+    lines,
+    tariffConfig,
+    operatingSchedules,
+  ]);
+
+  // Persist Undo/Redo action history to IndexedDB
+  useEffect(() => {
+    if (resumeCandidate) return;
+    saveUndoHistoryToDb(undoStack, redoStack).catch(() => undefined);
+  }, [resumeCandidate, undoStack, redoStack]);
 
   const activeLine = useMemo(
     () => lines.find((l) => l.id === activeLineId) ?? null,
@@ -769,6 +855,10 @@ export default function App() {
     setLines([]);
     setUndoStack([]);
     setRedoStack([]);
+    clearAutosaveFromDb();
+    if (city.id.startsWith('osm-')) {
+      cacheCustomCityInDb(city);
+    }
     setActiveLineId(null);
     setConnectFromStationId(null);
     setSelectedStationId(null);
@@ -1700,7 +1790,7 @@ export default function App() {
   const handleSaveNetwork = async () => {
     const payload: GameNetworkSave = {
       id: saveId,
-      name: `${currentCity.name} (${lines.length} linhas, ${stations.length} est.)`,
+      name: `${currentCity.name} (${lines.length} ${lang === 'en' ? 'lines' : 'linhas'}, ${stations.length} ${lang === 'en' ? 'st.' : 'est.'})`,
       cityId: currentCity.id,
       cityName: currentCity.name,
       center: mapCenter,
@@ -1714,28 +1804,75 @@ export default function App() {
     };
 
     try {
-      const res = await fetch('/api/saves', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+      await saveGameToDb(payload);
+      await saveAutosaveToDb({
+        city: currentCity,
+        center: mapCenter,
+        zoom: mapZoom,
+        budgetMillions,
+        stations,
+        lines,
+        tariffConfig,
+        operatingSchedules,
       });
-      if (!res.ok) throw new Error('Save failed');
-      showToast('Mapa salvo no servidor Node.js!');
+      const updatedSaves = await listSavedGamesFromDb();
+      setSavedMaps(updatedSaves);
+      setShowSaveDownloadPrompt(true);
+      showToast(
+        lang === 'en'
+          ? 'Map saved to browser database!'
+          : 'Mapa salvo no banco do navegador!'
+      );
     } catch {
-      showToast('Erro ao salvar no servidor.');
+      showToast(
+        lang === 'en' ? 'Failed to save to browser DB.' : 'Erro ao salvar no navegador.'
+      );
     }
   };
 
   const handleOpenFileHub = async (tab: FileHubTab = 'saves') => {
     setFileTab(tab);
     setShowFileHub(true);
-    try {
-      const res = await fetch('/api/saves');
-      const data = (await res.json()) as { saves?: GameNetworkSave[] };
-      setSavedMaps(data.saves ?? []);
-    } catch {
-      // Allow export/import/new map even if offline
+    const localSaves = await listSavedGamesFromDb();
+    setSavedMaps(localSaves);
+  };
+
+  const handleResumeMatch = async () => {
+    if (!resumeCandidate) return;
+    const preset =
+      resumeCandidate.cityPreset ??
+      cities.find((c) => c.id === resumeCandidate.cityId) ??
+      DEFAULT_CITY;
+    setCurrentCity(preset);
+    setMapCenter(resumeCandidate.center);
+    setMapZoom(resumeCandidate.zoom);
+    setCityKey(`${preset.id}-${Date.now()}`);
+    setBudgetMillions(resumeCandidate.budgetMillions);
+    setStations(resumeCandidate.stations);
+    setLines(resumeCandidate.lines);
+    setTariffConfig(resumeCandidate.tariffConfig ?? { ...DEFAULT_TARIFF_CONFIG });
+    setOperatingSchedules(
+      resumeCandidate.operatingSchedules ?? { ...DEFAULT_OPERATING_SCHEDULES }
+    );
+    setActiveLineId(resumeCandidate.lines[0]?.id ?? null);
+    setConnectFromStationId(null);
+    setSelectedStationId(null);
+    const savedHistory = await loadUndoHistoryFromDb();
+    if (savedHistory) {
+      setUndoStack(savedHistory.undoStack as HistorySnapshot[]);
+      setRedoStack(savedHistory.redoStack as HistorySnapshot[]);
     }
+    setResumeCandidate(null);
+    showToast(
+      lang === 'en'
+        ? `Resumed match in ${preset.name}!`
+        : `Partida retomada em ${preset.name}!`
+    );
+  };
+
+  const handleDeclineResume = async () => {
+    setResumeCandidate(null);
+    await clearAutosaveFromDb();
   };
 
   const handleExportGameJson = () => {
@@ -1819,16 +1956,17 @@ export default function App() {
     setSelectedStationId(null);
     setUndoStack([]);
     setRedoStack([]);
+    clearAutosaveFromDb();
     setShowFileHub(false);
     showToast(`Mapa "${save.name}" carregado!`);
   };
 
   const handleDeleteSave = async (id: string) => {
     try {
-      await fetch(`/api/saves/${id}`, { method: 'DELETE' });
+      await deleteSavedGameFromDb(id);
       setSavedMaps((prev) => prev.filter((s) => s.id !== id));
     } catch {
-      showToast('Erro ao remover mapa.');
+      showToast(lang === 'en' ? 'Failed to delete map.' : 'Erro ao remover mapa.');
     }
   };
 
@@ -1900,7 +2038,7 @@ export default function App() {
           title="Voltar para os painéis (H ou Esc)"
         >
           <Camera size={14} />
-          Sair do Modo Foto (H / Esc)
+          {t(lang, 'exitPhotoMode')}
         </button>
       )}
 
@@ -1918,14 +2056,14 @@ export default function App() {
             </div>
           </div>
 
-          {/* 1. Cidade (Perfil, Polos, Metas, Eventos) */}
+          {/* 1. Cidade / City */}
           <button
             className={`btn btn-sm ${activeEvent ? 'btn-event-active' : 'btn-ghost'}`}
             onClick={() => setShowCityHub(true)}
             title="Perfil Urbano, Polos, Metas, Satisfação e Eventos"
           >
             {activeEvent ? <Zap size={14} /> : <Compass size={14} />}
-            Cidade
+            {t(lang, 'city')}
             <span className="hud-mini-badge">
               {liveStats?.networkMetrics.satisfactionPct ?? 76}% • {completedGoalsCount}/{cityGoals.length}
             </span>
@@ -1954,14 +2092,14 @@ export default function App() {
             </button>
           )}
 
-          {/* 2. Rede (Métricas + Simular Trajeto A->B) */}
+          {/* 2. Rede / Network */}
           <button
             className="btn btn-ghost btn-sm"
             onClick={() => setShowNetworkHub(true)}
             title="Métricas da Rede, Por Modal, Ambiental e Simular Trajeto A → B"
           >
             <BarChart3 size={14} />
-            Rede
+            {t(lang, 'network')}
           </button>
         </div>
 
@@ -2034,7 +2172,7 @@ export default function App() {
             title="Novo Mapa, Salvar, Abrir, Exportar e Importar"
           >
             <FolderOpen size={14} />
-            Arquivo
+            {t(lang, 'file')}
           </button>
           <button
             className="btn btn-ghost btn-sm"
@@ -2042,12 +2180,24 @@ export default function App() {
             title="Camada do mapa e rótulos"
           >
             <Layers size={14} />
-            Mapa
+            {t(lang, 'map')}
+          </button>
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={() => {
+              const next: Language = lang === 'pt' ? 'en' : 'pt';
+              setLang(next);
+              persistLanguage(next);
+            }}
+            title={lang === 'pt' ? 'Switch to English' : 'Mudar para Português'}
+          >
+            <Globe size={14} />
+            {lang.toUpperCase()}
           </button>
           <button
             className="btn btn-ghost btn-sm"
             onClick={() => setPhotoMode(true)}
-            title="Modo Foto: ocultar painéis (Atalho: H)"
+            title={t(lang, 'photoModeTitle')}
           >
             <Camera size={14} />
           </button>
@@ -2104,11 +2254,11 @@ export default function App() {
       <aside className={`left-panel ${leftCollapsed ? 'is-collapsed' : ''}`}>
         <div className="panel-section">
           <div className="panel-header-row">
-            <span className="panel-title">Construção</span>
+            <span className="panel-title">{t(lang, 'build')}</span>
             <button
               className="btn-icon-only"
               onClick={() => setLeftCollapsed((c) => !c)}
-              title={leftCollapsed ? 'Expandir painel' : 'Recolher painel'}
+              title={leftCollapsed ? t(lang, 'expand') : t(lang, 'collapse')}
             >
               {leftCollapsed ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
             </button>
@@ -2124,7 +2274,7 @@ export default function App() {
               }}
             >
               <MapPin size={16} />
-              <span>Criar (1)</span>
+              <span>{t(lang, 'toolCreate')}</span>
             </button>
             <button
               className={`tool-btn ${tool === 'connect' ? 'active' : ''}`}
@@ -2135,7 +2285,7 @@ export default function App() {
               }}
             >
               <Route size={16} />
-              <span>Ligar (2)</span>
+              <span>{t(lang, 'toolConnect')}</span>
             </button>
             <button
               className={`tool-btn ${tool === 'select' ? 'active' : ''}`}
@@ -2146,7 +2296,7 @@ export default function App() {
               }}
             >
               <MousePointer size={16} />
-              <span>Editar (3)</span>
+              <span>{t(lang, 'toolEdit')}</span>
             </button>
           </div>
           )}
@@ -2159,16 +2309,16 @@ export default function App() {
                 onClick={handleSuggestCorridor}
                 title="Analisa os polos geradores sem cobertura e sugere uma nova linha"
               >
-                <Sparkles size={13} /> Sugerir Traçado Inteligente
+                <Sparkles size={13} /> {t(lang, 'suggestCorridor')}
               </button>
 
               {suggestedCorridor && (
                 <div className="corridor-suggestion-card">
                   <strong>
-                    {LINE_MODE_SPECS[suggestedCorridor.mode].shortLabel}: {suggestedCorridor.title}
+                    {getModeLabel(lang, suggestedCorridor.mode)}: {suggestedCorridor.title}
                   </strong>
                   <span>
-                    {suggestedCorridor.poles.length} paradas • {suggestedCorridor.totalDistanceKm} km •{' '}
+                    {suggestedCorridor.poles.length} {lang === 'en' ? 'stops' : 'paradas'} • {suggestedCorridor.totalDistanceKm} km •{' '}
                     {formatCurrencyMillions(suggestedCorridor.estimatedCostMillions)}
                   </span>
                   <span>{suggestedCorridor.reason}</span>
@@ -2177,13 +2327,13 @@ export default function App() {
                       className="btn btn-xs btn-primary"
                       onClick={() => handleApplySuggestedCorridor(suggestedCorridor)}
                     >
-                      Construir Traçado
+                      {t(lang, 'buildCorridor')}
                     </button>
                     <button
                       className="btn btn-xs btn-ghost"
                       onClick={() => setSuggestedCorridor(null)}
                     >
-                      Dispensar
+                      {t(lang, 'dismiss')}
                     </button>
                   </div>
                 </div>
@@ -4240,9 +4390,77 @@ export default function App() {
         </div>
       )}
 
+      {resumeCandidate && (
+        <div className="modal-backdrop">
+          <div className="modal-card modal-sm" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>
+                <Compass size={16} className="inline-icon" /> {t(lang, 'resumeTitle')}
+              </h2>
+            </div>
+            <p className="muted">{t(lang, 'resumeDesc')}</p>
+            <div className="dossier-stat-box">
+              <strong>{resumeCandidate.cityName}</strong>
+              <span className="muted">
+                {resumeCandidate.lines.length} {lang === 'en' ? 'lines' : 'linhas'} •{' '}
+                {resumeCandidate.stations.length} {lang === 'en' ? 'stations' : 'estações'}
+              </span>
+            </div>
+            <div className="modal-footer">
+              <button className="btn btn-ghost" onClick={handleDeclineResume}>
+                {t(lang, 'startFresh')}
+              </button>
+              <button className="btn btn-primary" onClick={handleResumeMatch}>
+                {t(lang, 'resumeMatch')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showSaveDownloadPrompt && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setShowSaveDownloadPrompt(false)}
+        >
+          <div className="modal-card modal-sm" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>
+                <Download size={16} className="inline-icon" /> {t(lang, 'savePromptTitle')}
+              </h2>
+              <button
+                className="btn-icon-only"
+                onClick={() => setShowSaveDownloadPrompt(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <p className="muted">{t(lang, 'savePromptDesc')}</p>
+            <div className="modal-footer">
+              <button
+                className="btn btn-ghost"
+                onClick={() => setShowSaveDownloadPrompt(false)}
+              >
+                {t(lang, 'notNow')}
+              </button>
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  handleExportGameJson();
+                  setShowSaveDownloadPrompt(false);
+                }}
+              >
+                <Download size={14} /> {t(lang, 'downloadJson')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <Suspense fallback={null}>
         {showCityHub && (
           <CityHubModal
+            lang={lang}
             city={currentCity}
             activeTab={cityTab}
             onTabChange={setCityTab}
@@ -4301,6 +4519,7 @@ export default function App() {
 
         {showFileHub && (
           <FileHubModal
+            lang={lang}
             activeTab={fileTab}
             onTabChange={setFileTab}
             currentCity={currentCity}

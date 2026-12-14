@@ -1,5 +1,6 @@
 import { CheckCircle2, Compass, Trophy, X, Zap } from 'lucide-react';
 import type { CityPole, CityPreset, GameDifficultyMode } from '../../../shared/types';
+import type { Language } from '../../utils/i18n';
 import {
   CITY_EVENT_CATALOG,
   type CityEvent,
@@ -10,6 +11,7 @@ import {
 export type CityHubTab = 'profile' | 'poles' | 'goals' | 'events';
 
 interface CityHubModalProps {
+  lang?: Language;
   city: CityPreset;
   activeTab: CityHubTab;
   onTabChange: (tab: CityHubTab) => void;
@@ -24,6 +26,7 @@ interface CityHubModalProps {
 }
 
 export default function CityHubModal({
+  lang = 'pt',
   city,
   activeTab,
   onTabChange,
@@ -60,27 +63,28 @@ export default function CityHubModal({
             className={`dossier-tab ${activeTab === 'profile' ? 'active' : ''}`}
             onClick={() => onTabChange('profile')}
           >
-            Perfil Urbano
+            {lang === 'en' ? 'Urban Profile' : 'Perfil Urbano'}
           </button>
           <button
             className={`dossier-tab ${activeTab === 'poles' ? 'active' : ''}`}
             onClick={() => onTabChange('poles')}
           >
-            Polos ({city.poles.length})
+            {lang === 'en' ? 'Hubs' : 'Polos'} ({city.poles.length})
           </button>
           <button
             className={`dossier-tab ${activeTab === 'goals' ? 'active' : ''}`}
             onClick={() => onTabChange('goals')}
           >
-            <Trophy size={12} className="inline-icon" /> Metas ({completedCount}/
-            {goals.length})
+            <Trophy size={12} className="inline-icon" />{' '}
+            {lang === 'en' ? 'Goals' : 'Metas'} ({completedCount}/{goals.length})
           </button>
           <button
             className={`dossier-tab ${activeTab === 'events' ? 'active' : ''}`}
             onClick={() => onTabChange('events')}
           >
-            <Zap size={12} className="inline-icon" /> Eventos
-            {activeEvent ? ' (Ativo)' : ''}
+            <Zap size={12} className="inline-icon" />{' '}
+            {lang === 'en' ? 'Events' : 'Eventos'}
+            {activeEvent ? (lang === 'en' ? ' (Active)' : ' (Ativo)') : ''}
           </button>
         </div>
 
