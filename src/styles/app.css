@@ -2402,3 +2402,24 @@ body,
   flex-direction: column;
   gap: 6px;
 }
+
+/* --- Buy Me a Coffee HUD Button --- */
+.bmc-hud-link {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  border-radius: 7px;
+  overflow: hidden;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.bmc-hud-link:hover {
+  transform: translateY(-1px);
+  opacity: 0.94;
+}
+
+.bmc-hud-img {
+  height: 28px;
+  width: auto;
+  display: block;
+}

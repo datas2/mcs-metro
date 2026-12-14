@@ -1978,6 +1978,19 @@ export default function App() {
           >
             <Camera size={14} />
           </button>
+          <a
+            href="https://www.buymeacoffee.com/augsmachado"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="bmc-hud-link"
+            title="Apoie o projeto: Buy me a pizza!"
+          >
+            <img
+              src="https://img.buymeacoffee.com/button-api/?text=Buy me a pizza&emoji=🍕&slug=augsmachado&button_colour=FFDD00&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff"
+              alt="Buy me a pizza"
+              className="bmc-hud-img"
+            />
+          </a>
         </div>
       </header>
       )}
