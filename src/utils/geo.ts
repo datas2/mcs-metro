@@ -75,6 +75,62 @@ export function interpolateLatLng(
   };
 }
 
+export function buildSegmentPoints(
+  from: { lat: number; lng: number },
+  to: { lat: number; lng: number },
+  waypoints?: Array<[number, number]>
+): Array<{ lat: number; lng: number }> {
+  if (!waypoints || waypoints.length === 0) return [from, to];
+  return [from, ...waypoints.map(([lat, lng]) => ({ lat, lng })), to];
+}
+
+export function polylineDistanceKm(
+  points: Array<{ lat: number; lng: number }>
+): number {
+  let total = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    total += haversineDistanceKm(points[i], points[i + 1]);
+  }
+  return total;
+}
+
+export function interpolatePolyline(
+  points: Array<{ lat: number; lng: number }>,
+  t: number
+): { lat: number; lng: number; bearing: number } {
+  if (points.length === 0) return { lat: 0, lng: 0, bearing: 0 };
+  if (points.length === 1) return { ...points[0], bearing: 0 };
+  if (points.length === 2) {
+    const pos = interpolateLatLng(points[0], points[1], t);
+    return { ...pos, bearing: bearingDegrees(points[0], points[1]) };
+  }
+
+  const clamped = Math.max(0, Math.min(1, t));
+  const segLengths: number[] = [];
+  let totalLen = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    const len = Math.max(0.0001, haversineDistanceKm(points[i], points[i + 1]));
+    segLengths.push(len);
+    totalLen += len;
+  }
+
+  let targetDist = clamped * totalLen;
+  for (let i = 0; i < segLengths.length; i++) {
+    if (targetDist <= segLengths[i] || i === segLengths.length - 1) {
+      const localT = segLengths[i] > 0 ? targetDist / segLengths[i] : 0;
+      const pos = interpolateLatLng(points[i], points[i + 1], localT);
+      return { ...pos, bearing: bearingDegrees(points[i], points[i + 1]) };
+    }
+    targetDist -= segLengths[i];
+  }
+
+  const lastIdx = points.length - 1;
+  return {
+    ...points[lastIdx],
+    bearing: bearingDegrees(points[lastIdx - 1], points[lastIdx]),
+  };
+}
+
 export function bearingDegrees(
   from: { lat: number; lng: number },
   to: { lat: number; lng: number }

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -13,6 +13,7 @@ import {
   Download,
   FolderOpen,
   Globe,
+  HelpCircle,
   Landmark,
   Layers,
   Leaf,
@@ -28,6 +29,8 @@ import {
   Trash2,
   Undo2,
   Users,
+  Volume2,
+  VolumeX,
   Wallet,
   X,
   Zap,
@@ -39,6 +42,7 @@ import type { NetworkHubTab } from './components/modals/NetworkHubModal';
 const CityHubModal = lazy(() => import('./components/modals/CityHubModal'));
 const NetworkHubModal = lazy(() => import('./components/modals/NetworkHubModal'));
 const FileHubModal = lazy(() => import('./components/modals/FileHubModal'));
+const TutorialModal = lazy(() => import('./components/modals/TutorialModal'));
 import {
   BUS_VEHICLE_SPECS,
   DEFAULT_OPERATING_SCHEDULES,
@@ -72,9 +76,11 @@ import {
 } from '../shared/types';
 import { MetroMap, type BaseMapStyle, type MapTool } from './components/MetroMap';
 import {
+  buildSegmentPoints,
   calculateSegmentCostMillions,
   formatCurrencyMillions,
   haversineDistanceKm,
+  polylineDistanceKm,
 } from './utils/geo';
 import {
   CATCHMENT_RADII,
@@ -116,6 +122,18 @@ import {
   t,
   type Language,
 } from './utils/i18n';
+import {
+  STREET_ROUTABLE_MODES,
+  fetchStreetRouteWaypoints,
+} from './utils/routing';
+import {
+  isSoundEnabled,
+  persistSoundEnabled,
+  playConnectSound,
+  playCrisisSound,
+  playStationSound,
+  playUndoSound,
+} from './utils/sound';
 import { findBestTransitRoute } from './utils/pathfinder';
 import {
   suggestSmartCorridor,
@@ -261,6 +279,10 @@ export default function App() {
   const [lang, setLang] = useState<Language>(() => detectInitialLanguage());
   const [resumeCandidate, setResumeCandidate] = useState<AutosaveRecord | null>(null);
   const [showSaveDownloadPrompt, setShowSaveDownloadPrompt] = useState<boolean>(false);
+  const [followStreets, setFollowStreets] = useState<boolean>(true);
+  const [pendingWaypoints, setPendingWaypoints] = useState<Array<[number, number]>>([]);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => isSoundEnabled());
+  const [showTutorial, setShowTutorial] = useState<boolean>(false);
   const [difficultyMode, setDifficultyMode] = useState<GameDifficultyMode>('realistic');
   const [loans, setLoans] = useState<LoanRecord[]>([]);
   const [mapLayers, setMapLayers] = useState<MapVisualLayers>({
@@ -287,6 +309,20 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [hoverCoords, setHoverCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [liveStats, setLiveStats] = useState<SimulationSnapshot | null>(null);
+  const liveStatsRef = useRef<SimulationSnapshot | null>(null);
+  liveStatsRef.current = liveStats;
+  const loansRef = useRef<LoanRecord[]>(loans);
+  loansRef.current = loans;
+  const [cashflowHistory, setCashflowHistory] = useState<
+    Array<{
+      id: string;
+      timeLabel: string;
+      netMillions: number;
+      revenueMillions: number;
+      costMillions: number;
+    }>
+  >([]);
+  const lastMonthIndexRef = useRef<number | null>(null);
   const [focusTarget, setFocusTarget] = useState<{
     lat: number;
     lng: number;
@@ -385,6 +421,8 @@ export default function App() {
         (savedList[0].stations.length > 0 || savedList[0].lines.length > 0)
       ) {
         setResumeCandidate(savedList[0]);
+      } else if (localStorage.getItem('mcs_metro_tutorial_seen') !== 'true') {
+        setShowTutorial(true);
       }
     })();
   }, []);
@@ -440,18 +478,24 @@ export default function App() {
     }
   }, [activeLine, activeElevation]);
 
+  const hasActiveLines = useMemo(
+    () => lines.some((l) => l.segments.length > 0),
+    [lines]
+  );
+
   // Living economy cycle: apply net ticket revenue + subsidy - op/maintenance - loans every 12s
   useEffect(() => {
-    if (simSpeed === 0 || !liveStats) return;
-    const hasActiveLines = lines.some((l) => l.segments.length > 0);
-    if (!hasActiveLines) return;
+    if (simSpeed === 0 || !hasActiveLines) return;
 
     const intervalMs = Math.max(3000, Math.round(12000 / simSpeed));
     const timer = setInterval(() => {
+      const snap = liveStatsRef.current;
+      if (!snap) return;
+
+      const curLoans = loansRef.current;
       let loanPayment = 0;
-      setLoans((prevLoans) => {
-        if (prevLoans.length === 0) return prevLoans;
-        return prevLoans
+      if (curLoans.length > 0) {
+        const updatedLoans = curLoans
           .map((loan) => {
             const pay = Math.min(loan.remainingMillions, loan.paymentPerCycleMillions);
             loanPayment += pay;
@@ -461,13 +505,35 @@ export default function App() {
             };
           })
           .filter((loan) => loan.remainingMillions > 0.05);
-      });
+        setLoans(updatedLoans);
+      }
+
+      const netApplied = Number(
+        (snap.economy.netPerCycleMillions - loanPayment).toFixed(2)
+      );
 
       setBudgetMillions((prev) =>
-        Number(
-          Math.max(0, prev + liveStats.economy.netPerCycleMillions - loanPayment).toFixed(1)
-        )
+        Number(Math.max(0, prev + netApplied).toFixed(1))
       );
+
+      setCashflowHistory((prev) => [
+        {
+          id: `cf-${Date.now()}`,
+          timeLabel: `${snap.clock.dayShort} ${snap.clock.formattedTime}`,
+          netMillions: netApplied,
+          revenueMillions: Number(
+            (snap.economy.revenuePerCycleMillions + snap.economy.subsidyPerCycleMillions).toFixed(2)
+          ),
+          costMillions: Number(
+            (
+              snap.economy.operatingCostPerCycleMillions +
+              snap.economy.maintenancePerCycleMillions +
+              loanPayment
+            ).toFixed(2)
+          ),
+        },
+        ...prev.slice(0, 5),
+      ]);
 
       setLines((prevLines) =>
         prevLines.map((l) =>
@@ -479,7 +545,52 @@ export default function App() {
     }, intervalMs);
 
     return () => clearInterval(timer);
-  }, [simSpeed, liveStats, lines]);
+  }, [simSpeed, hasActiveLines]);
+
+  // Monthly settlement & performance bonus when simulated calendar month turns over
+  useEffect(() => {
+    if (!liveStats || !hasActiveLines) return;
+    const curMonth = liveStats.clock.monthIndex;
+    const prevMonth = lastMonthIndexRef.current;
+    if (prevMonth === null) {
+      lastMonthIndexRef.current = curMonth;
+      return;
+    }
+    if (curMonth !== prevMonth) {
+      lastMonthIndexRef.current = curMonth;
+      const expectedNext = (prevMonth + 1) % 12;
+      if (curMonth === expectedNext) {
+        const monthlyBonus = Number(
+          Math.max(
+            0,
+            liveStats.economy.netPerCycleMillions * 4 +
+              liveStats.economy.subsidyPerCycleMillions * 2
+          ).toFixed(1)
+        );
+        if (monthlyBonus > 0) {
+          setBudgetMillions((prev) => Number((prev + monthlyBonus).toFixed(1)));
+          setCashflowHistory((prev) => [
+            {
+              id: `month-${Date.now()}`,
+              timeLabel:
+                lang === 'en'
+                  ? `Month Close (${MONTHS_SHORT[prevMonth]})`
+                  : `Fechamento (${MONTHS_SHORT[prevMonth]})`,
+              netMillions: monthlyBonus,
+              revenueMillions: monthlyBonus,
+              costMillions: 0,
+            },
+            ...prev.slice(0, 5),
+          ]);
+          showToast(
+            lang === 'en'
+              ? `Month close (${MONTHS_SHORT[prevMonth]}): +R$ ${monthlyBonus.toFixed(1)}M bonus!`
+              : `Fechamento de ${MONTHS_SHORT[prevMonth]}: +R$ ${monthlyBonus.toFixed(1).replace('.', ',')} mi no orçamento!`
+          );
+        }
+      }
+    }
+  }, [liveStats, hasActiveLines, lang, showToast]);
 
   // Dynamic Crises & Events in Realistic mode
   useEffect(() => {
@@ -508,6 +619,7 @@ export default function App() {
         targetLng,
         targetLabel,
       });
+      playCrisisSound(soundEnabled);
       showToast(
         `${base.severity === 'crisis' ? '⚠️ Crise' : '⚡ Evento'}: ${base.title} (${targetLabel})`
       );
@@ -826,6 +938,7 @@ export default function App() {
     const firstDayIdx = (baseDoy + 3) % 7;
     const offset = (dayIndex - firstDayIdx + 7) % 7;
     const targetDoy = baseDoy + offset;
+    lastMonthIndexRef.current = monthIndex;
     setJumpToYearMinutes({
       value: targetDoy * MINUTES_PER_DAY + hour * 60 + minute,
       key: Date.now(),
@@ -944,6 +1057,7 @@ export default function App() {
       setStations((prev) => [...prev, newStation]);
       setBudgetMillions((prev) => Number((prev - stationCost).toFixed(2)));
       setSelectedStationId(newStation.id);
+      playStationSound(soundEnabled);
       showToast(
         `${newStation.name} criado (-${formatCurrencyMillions(stationCost)} • ${formatCompactNumber(impact.carsRemovedPerDay)} carros/dia fora das ruas)`
       );
@@ -1078,7 +1192,7 @@ export default function App() {
   }, [activeLine, lines]);
 
   const connectStations = useCallback(
-    (fromId: string, toId: string, elevation: TrackElevation) => {
+    async (fromId: string, toId: string, elevation: TrackElevation) => {
       if (fromId === toId) return;
 
       const fromStation = stations.find((s) => s.id === fromId);
@@ -1121,23 +1235,6 @@ export default function App() {
       if (alreadyConnected) {
         showToast('Essas estações já estão conectadas nesta linha.');
         setConnectFromStationId(toId);
-        return;
-      }
-
-      const distanceKm = haversineDistanceKm(fromStation, toStation);
-      const poiCostFactor = getSegmentPoiCostFactor(fromStation, toStation, elevation);
-      const costMillions = calculateSegmentCostMillions(
-        distanceKm,
-        elevation,
-        targetLine.mode,
-        poiCostFactor,
-        targetLine.intercityTier
-      );
-
-      if (budgetMillions < costMillions) {
-        showToast(
-          `Orçamento insuficiente: trecho custa ${formatCurrencyMillions(costMillions)}.`
-        );
         return;
       }
 
@@ -1200,6 +1297,42 @@ export default function App() {
         }
       }
 
+      const segFromStation = segFrom === fromId ? fromStation : toStation;
+      const segToStation = segTo === toId ? toStation : fromStation;
+      let segmentWaypoints: Array<[number, number]> = [];
+      if (pendingWaypoints.length > 0) {
+        segmentWaypoints =
+          segFrom === fromId ? [...pendingWaypoints] : [...pendingWaypoints].reverse();
+      } else if (
+        followStreets &&
+        elevation === 'street' &&
+        STREET_ROUTABLE_MODES.has(targetLine.mode)
+      ) {
+        segmentWaypoints = await fetchStreetRouteWaypoints(segFromStation, segToStation);
+      }
+
+      const distanceKm = Math.max(
+        0.05,
+        polylineDistanceKm(
+          buildSegmentPoints(segFromStation, segToStation, segmentWaypoints)
+        )
+      );
+      const poiCostFactor = getSegmentPoiCostFactor(fromStation, toStation, elevation);
+      const costMillions = calculateSegmentCostMillions(
+        distanceKm,
+        elevation,
+        targetLine.mode,
+        poiCostFactor,
+        targetLine.intercityTier
+      );
+
+      if (budgetMillions < costMillions) {
+        showToast(
+          `Orçamento insuficiente: trecho custa ${formatCurrencyMillions(costMillions)}.`
+        );
+        return;
+      }
+
       const newSegment = {
         id: createId('seg'),
         fromStationId: segFrom,
@@ -1207,6 +1340,7 @@ export default function App() {
         elevation,
         distanceKm,
         costMillions,
+        waypoints: segmentWaypoints.length > 0 ? segmentWaypoints : undefined,
       };
 
       pushUndoSnapshot(`Conexão em ${targetLine.code}`);
@@ -1250,13 +1384,23 @@ export default function App() {
         updatedStationIds.length >= 3 &&
         updatedStationIds[0] === updatedStationIds[updatedStationIds.length - 1];
       setConnectFromStationId(closedLoopNow ? null : toId);
+      setPendingWaypoints([]);
+      playConnectSound(soundEnabled);
       showToast(
         closedLoopNow
           ? `${targetLine.code}: Circuito circular fechado em ${toStation.name}!`
           : `${targetLine.code}: ${fromStation.name} ${targetLine.mode === 'bus' ? '→' : '⇄'} ${toStation.name} (${ELEVATION_SPECS[elevation].shortLabel}, ${distanceKm.toFixed(2)} km)`
       );
     },
-    [stations, ensureLineExistsOrOpenModal, budgetMillions, showToast]
+    [
+      stations,
+      ensureLineExistsOrOpenModal,
+      budgetMillions,
+      showToast,
+      pendingWaypoints,
+      followStreets,
+      soundEnabled,
+    ]
   );
 
   const handleStationClick = useCallback(
@@ -1392,6 +1536,7 @@ export default function App() {
     setActiveLineId(target.activeLineId);
     setConnectFromStationId(target.connectFromStationId);
     setSelectedStationId(null);
+    playUndoSound(soundEnabled);
     showToast(`Desfeito: ${target.label} (Ctrl+Z • 100% restaurado).`);
   }, [
     undoStack,
@@ -2017,10 +2162,14 @@ export default function App() {
         jumpToYearMinutes={jumpToYearMinutes}
         activeEvent={activeEvent}
         mapLayers={mapLayers}
+        pendingWaypoints={pendingWaypoints}
         highlightedRouteStationIds={
           simulatedRoute?.reachable ? simulatedRoute.stationPathIds : []
         }
         onMapClickAddStation={handleAddStation}
+        onMapAddWaypoint={(lat, lng) =>
+          setPendingWaypoints((prev) => [...prev, [lat, lng]])
+        }
         onMapHoverLatLng={setHoverCoords}
         onStationClick={handleStationClick}
         onViewChange={(c, z) => {
@@ -2193,6 +2342,32 @@ export default function App() {
           >
             <Globe size={14} />
             {lang.toUpperCase()}
+          </button>
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={() => {
+              const next = !soundEnabled;
+              setSoundEnabled(next);
+              persistSoundEnabled(next);
+            }}
+            title={
+              lang === 'en'
+                ? soundEnabled
+                  ? 'Mute sound effects'
+                  : 'Enable sound effects'
+                : soundEnabled
+                  ? 'Silenciar efeitos sonoros'
+                  : 'Ativar efeitos sonoros'
+            }
+          >
+            {soundEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
+          </button>
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={() => setShowTutorial(true)}
+            title={lang === 'en' ? 'Quick Tutorial' : 'Tutorial Rápido'}
+          >
+            <HelpCircle size={14} />
           </button>
           <button
             className="btn btn-ghost btn-sm"
@@ -2571,6 +2746,36 @@ export default function App() {
 
             <div className="panel-section">
               <div className="panel-title">Como Conectar (Nível da Via)</div>
+              <label className="toggle-inline" style={{ marginBottom: 8 }}>
+                <input
+                  type="checkbox"
+                  checked={followStreets}
+                  onChange={(e) => setFollowStreets(e.target.checked)}
+                />
+                <span>
+                  {lang === 'en'
+                    ? 'Follow streets (OSM) on surface'
+                    : 'Seguir ruas (OSM) na superfície'}
+                </span>
+              </label>
+              {connectFromStationId && (
+                <div className="hint-box" style={{ marginBottom: 8 }}>
+                  {lang === 'en'
+                    ? 'Click empty map spots to add curve waypoints, or click destination station.'
+                    : 'Clique em pontos vazios do mapa para curvar o traçado, ou clique na estação destino.'}
+                  {pendingWaypoints.length > 0 && (
+                    <button
+                      className="btn btn-xs btn-ghost"
+                      style={{ marginTop: 6, width: '100%' }}
+                      onClick={() => setPendingWaypoints([])}
+                    >
+                      {lang === 'en'
+                        ? `Clear ${pendingWaypoints.length} curve point(s)`
+                        : `Limpar ${pendingWaypoints.length} ponto(s) de curva`}
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="elevation-list">
                 {(activeLine
                   ? LINE_MODE_SPECS[activeLine.mode].allowedElevations
@@ -3596,18 +3801,42 @@ export default function App() {
 
             {liveStats && liveStats.economy.totalDailyRiders > 0 && (
               <div className="finance-mode-breakdown">
-                {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((m) => (
-                  <div key={m} className="finance-mode-chip">
-                    <span>{LINE_MODE_SPECS[m].shortLabel}</span>
-                    <strong>
-                      +R${' '}
-                      {liveStats.economy.revenueByModeMillions[m]
-                        .toFixed(2)
-                        .replace('.', ',')}{' '}
-                      mi
-                    </strong>
-                  </div>
-                ))}
+                {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((m) => {
+                  const netMode =
+                    liveStats.economy.revenueByModeMillions[m] -
+                    liveStats.economy.operatingCostByModeMillions[m];
+                  return (
+                    <div key={m} className="finance-mode-chip">
+                      <span>{getModeLabel(lang, m)}</span>
+                      <strong className={netMode >= 0 ? 'accent' : 'amber'}>
+                        {netMode >= 0 ? '+' : ''}R${' '}
+                        {netMode.toFixed(2).replace('.', ',')} mi
+                      </strong>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {cashflowHistory.length > 0 && (
+              <div className="finance-section">
+                <div className="panel-title">
+                  {lang === 'en'
+                    ? 'Recent Cashflow Cycles'
+                    : 'Últimos Ciclos (Extrato)'}
+                </div>
+                <div className="express-stop-grid">
+                  {cashflowHistory.map((item) => (
+                    <span
+                      key={item.id}
+                      className={`express-stop-chip ${item.netMillions >= 0 ? 'is-express' : ''}`}
+                      title={`+${item.revenueMillions} mi / -${item.costMillions} mi`}
+                    >
+                      {item.timeLabel}: {item.netMillions >= 0 ? '+' : ''}
+                      R$ {item.netMillions.toFixed(2).replace('.', ',')} mi
+                    </span>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -4540,6 +4769,20 @@ export default function App() {
             onExportGeoJson={handleExportGeoJson}
             onImportFile={handleImportGameFile}
             onClose={() => setShowFileHub(false)}
+          />
+        )}
+
+        {showTutorial && (
+          <TutorialModal
+            lang={lang}
+            onClose={() => {
+              setShowTutorial(false);
+              try {
+                localStorage.setItem('mcs_metro_tutorial_seen', 'true');
+              } catch {
+                // Ignore storage errors
+              }
+            }}
           />
         )}
       </Suspense>

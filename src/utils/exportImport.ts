@@ -130,6 +130,7 @@ export function buildGeoJsonExport(
           type: 'LineString',
           coordinates: [
             [from.lng, from.lat],
+            ...(seg.waypoints ?? []).map(([lat, lng]) => [lng, lat]),
             [to.lng, to.lat],
           ],
         },

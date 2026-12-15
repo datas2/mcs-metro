@@ -233,6 +233,7 @@ export interface LineSegment {
   elevation: TrackElevation;
   distanceKm: number;
   costMillions: number;
+  waypoints?: Array<[number, number]>;
 }
 
 export type BusVehicleType = 'micro' | 'conventional' | 'biarticulated' | 'brt';

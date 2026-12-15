@@ -52,8 +52,10 @@ interface MetroMapProps {
   jumpToYearMinutes?: { value: number; key: number } | null;
   activeEvent?: CityEvent | null;
   highlightedRouteStationIds?: string[];
+  pendingWaypoints?: Array<[number, number]>;
   mapLayers?: MapVisualLayers;
   onMapClickAddStation: (lat: number, lng: number) => void;
+  onMapAddWaypoint?: (lat: number, lng: number) => void;
   onMapHoverLatLng?: (coords: { lat: number; lng: number } | null) => void;
   onStationClick: (stationId: string) => void;
   onViewChange?: (center: [number, number], zoom: number) => void;
@@ -85,12 +87,14 @@ export function MetroMap({
   jumpToYearMinutes = null,
   activeEvent = null,
   highlightedRouteStationIds = [],
+  pendingWaypoints = [],
   mapLayers = {
     showDemandHeatmap: false,
     showCriticalAlerts: true,
     showTransferFlow: true,
   },
   onMapClickAddStation,
+  onMapAddWaypoint,
   onMapHoverLatLng,
   onStationClick,
   onViewChange,
@@ -139,6 +143,7 @@ export function MetroMap({
     activeEvent,
     mapLayers,
     onMapClickAddStation,
+    onMapAddWaypoint,
     onMapHoverLatLng,
     onStationClick,
     onViewChange,
@@ -162,6 +167,7 @@ export function MetroMap({
     activeEvent,
     mapLayers,
     onMapClickAddStation,
+    onMapAddWaypoint,
     onMapHoverLatLng,
     onStationClick,
     onViewChange,
@@ -193,6 +199,12 @@ export function MetroMap({
     map.on('click', (e: L.LeafletMouseEvent) => {
       if (propsRef.current.tool === 'station') {
         propsRef.current.onMapClickAddStation(e.latlng.lat, e.latlng.lng);
+      } else if (
+        propsRef.current.tool === 'connect' &&
+        propsRef.current.connectFromStationId &&
+        propsRef.current.onMapAddWaypoint
+      ) {
+        propsRef.current.onMapAddWaypoint(e.latlng.lat, e.latlng.lng);
       }
     });
 
@@ -407,6 +419,9 @@ export function MetroMap({
         let toLat = to.lat;
         let toLng = to.lng;
 
+        let perpLat = 0;
+        let perpLng = 0;
+
         // If unidirectional bus uses the same street in opposite directions, offset lanes slightly
         if (isBus) {
           const hasOpposite = line.segments.some(
@@ -419,8 +434,8 @@ export function MetroMap({
             const dLng = to.lng - from.lng;
             const len = Math.hypot(dLat, dLng) || 1;
             const offset = 0.00016;
-            const perpLat = (-dLng / len) * offset;
-            const perpLng = (dLat / len) * offset;
+            perpLat = (-dLng / len) * offset;
+            perpLng = (dLat / len) * offset;
             fromLat += perpLat;
             fromLng += perpLng;
             toLat += perpLat;
@@ -430,6 +445,9 @@ export function MetroMap({
 
         const latlngs: L.LatLngExpression[] = [
           [fromLat, fromLng],
+          ...(seg.waypoints ?? []).map(
+            ([wLat, wLng]) => [wLat + perpLat, wLng + perpLng] as [number, number]
+          ),
           [toLat, toLng],
         ];
 
@@ -675,6 +693,34 @@ export function MetroMap({
         }).addTo(previewLayer);
       }
     }
+
+    // Preview pending manual curve waypoints when connecting stations
+    if (tool === 'connect' && connectFromStationId && pendingWaypoints.length > 0) {
+      const origin = stationsById.get(connectFromStationId);
+      if (origin) {
+        const pts: L.LatLngExpression[] = [
+          [origin.lat, origin.lng],
+          ...pendingWaypoints,
+        ];
+        L.polyline(pts, {
+          color: '#38bdf8',
+          weight: 3,
+          dashArray: '6, 6',
+          opacity: 0.9,
+        }).addTo(previewLayer);
+
+        for (const wp of pendingWaypoints) {
+          L.circleMarker(wp, {
+            radius: 4.5,
+            color: '#0f172a',
+            weight: 1.5,
+            fillColor: '#38bdf8',
+            fillOpacity: 1,
+            interactive: false,
+          }).addTo(previewLayer);
+        }
+      }
+    }
   }, [
     stations,
     lines,
@@ -683,6 +729,7 @@ export function MetroMap({
     tool,
     activeElevation,
     highlightedRouteStationIds,
+    pendingWaypoints,
     showStationLabels,
   ]);
 

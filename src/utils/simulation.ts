@@ -14,7 +14,7 @@ import {
   type TrackElevation,
   type TransitLine,
 } from '../../shared/types';
-import { bearingDegrees, interpolateLatLng } from './geo';
+import { buildSegmentPoints, interpolatePolyline } from './geo';
 import type { CityEvent } from './eventsAndGoals';
 import { estimateStationImpact } from './impact';
 import {
@@ -102,6 +102,7 @@ export interface SimulationSnapshot {
 interface Hop {
   from: Station;
   to: Station;
+  waypoints?: Array<[number, number]>;
   elevation: TrackElevation;
   direction: 'forward' | 'backward';
   terminusName: string;
@@ -302,6 +303,7 @@ export function computeSimulationSnapshot(
       forwardHops.push({
         from,
         to,
+        waypoints: seg.waypoints,
         elevation: seg.elevation,
         direction: 'forward',
         terminusName: isCircular
@@ -322,6 +324,7 @@ export function computeSimulationSnapshot(
       : [...forwardHops].reverse().map((hop) => ({
           from: hop.to,
           to: hop.from,
+          waypoints: hop.waypoints ? [...hop.waypoints].reverse() : undefined,
           elevation: hop.elevation,
           direction: 'backward',
           terminusName: firstStation.name,
@@ -564,8 +567,14 @@ export function computeSimulationSnapshot(
 
       const isDwelling = t > chosenHop.travelTimeSec;
       const progress = isDwelling ? 1 : t / chosenHop.travelTimeSec;
-      const pos = interpolateLatLng(chosenHop.from, chosenHop.to, progress);
-      const bearing = bearingDegrees(chosenHop.from, chosenHop.to);
+      const segPoints = buildSegmentPoints(
+        chosenHop.from,
+        chosenHop.to,
+        chosenHop.waypoints
+      );
+      const interpolated = interpolatePolyline(segPoints, progress);
+      const pos = { lat: interpolated.lat, lng: interpolated.lng };
+      const bearing = interpolated.bearing;
 
       const sid = chosenHop.to.id;
       const prevMin = stationVisitIntervals.get(sid) ?? 1;
