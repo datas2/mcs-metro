@@ -116,7 +116,7 @@ export function findBestTransitRoute(
         distanceKm: seg.distanceKm,
         minutes,
       });
-      if (line.mode !== 'bus') {
+      if (line.mode !== 'bus' && !line.isUnidirectional) {
         pushEdge(seg.toStationId, {
           toId: seg.fromStationId,
           line,

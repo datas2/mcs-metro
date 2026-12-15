@@ -687,7 +687,9 @@ export default function App() {
         continue;
       }
       const qty =
-        line.mode === 'bus' ? line.trainsPerDirection : line.trainsPerDirection * 2;
+        line.mode === 'bus' || line.isUnidirectional
+          ? line.trainsPerDirection
+          : line.trainsPerDirection * 2;
       counts[line.mode] += qty;
     }
     return counts;
@@ -1225,9 +1227,12 @@ export default function App() {
         return;
       }
 
-      // For unidirectional bus lines, allow opposite direction (B -> A) on the same street!
+      const isUnidirectionalLine =
+        targetLine.mode === 'bus' || Boolean(targetLine.isUnidirectional);
+
+      // For unidirectional lines (bus or circular VLT/rail), allow opposite direction (B -> A)!
       const alreadyConnected = targetLine.segments.some((seg) =>
-        targetLine.mode === 'bus'
+        isUnidirectionalLine
           ? seg.fromStationId === fromId && seg.toStationId === toId
           : (seg.fromStationId === fromId && seg.toStationId === toId) ||
             (seg.fromStationId === toId && seg.toStationId === fromId)
@@ -1244,8 +1249,8 @@ export default function App() {
       let segTo = toId;
       let prependSegment = false;
 
-      if (targetLine.mode === 'bus') {
-        // Bus lines are strictly unidirectional: A -> B -> C -> ... -> F -> A (if circular)
+      if (isUnidirectionalLine) {
+        // Unidirectional lines: strictly A -> B -> C -> ... -> F -> A (if circular)
         if (updatedStationIds.length === 0) {
           updatedStationIds = [fromId, toId];
         } else {
@@ -1256,7 +1261,9 @@ export default function App() {
 
           if (isAlreadyClosed) {
             showToast(
-              'Esta linha circular de ônibus já está fechada. Desfaça o último trecho para editar.'
+              lang === 'en'
+                ? 'This circular line is already closed. Undo the last segment to edit.'
+                : 'Esta linha circular já está fechada. Desfaça o último trecho para editar.'
             );
             return;
           }
@@ -1264,7 +1271,9 @@ export default function App() {
           if (fromId !== lastId) {
             const lastSt = stations.find((s) => s.id === lastId);
             showToast(
-              `Linha de ônibus segue sentido único a partir de ${lastSt?.name ?? 'última parada'}.`
+              lang === 'en'
+                ? `Unidirectional line continues from ${lastSt?.name ?? 'last stop'}.`
+                : `Linha em sentido único segue a partir de ${lastSt?.name ?? 'última parada'}.`
             );
             setConnectFromStationId(lastId);
             return;
@@ -1380,7 +1389,7 @@ export default function App() {
         })
       );
       const closedLoopNow =
-        targetLine.mode === 'bus' &&
+        isUnidirectionalLine &&
         updatedStationIds.length >= 3 &&
         updatedStationIds[0] === updatedStationIds[updatedStationIds.length - 1];
       setConnectFromStationId(closedLoopNow ? null : toId);
@@ -1389,7 +1398,7 @@ export default function App() {
       showToast(
         closedLoopNow
           ? `${targetLine.code}: Circuito circular fechado em ${toStation.name}!`
-          : `${targetLine.code}: ${fromStation.name} ${targetLine.mode === 'bus' ? '→' : '⇄'} ${toStation.name} (${ELEVATION_SPECS[elevation].shortLabel}, ${distanceKm.toFixed(2)} km)`
+          : `${targetLine.code}: ${fromStation.name} ${isUnidirectionalLine ? '→' : '⇄'} ${toStation.name} (${ELEVATION_SPECS[elevation].shortLabel}, ${distanceKm.toFixed(2)} km)`
       );
     },
     [
@@ -1761,6 +1770,14 @@ export default function App() {
     setLines((prev) =>
       prev.map((l) =>
         l.id === lineId ? { ...l, autoFleetPeak: !l.autoFleetPeak } : l
+      )
+    );
+  };
+
+  const handleToggleUnidirectional = (lineId: string) => {
+    setLines((prev) =>
+      prev.map((l) =>
+        l.id === lineId ? { ...l, isUnidirectional: !l.isUnidirectional } : l
       )
     );
   };
@@ -3242,10 +3259,10 @@ export default function App() {
                     return (
                       <div className="fleet-row">
                         <span className="fleet-label">
-                          {line.mode === 'bus' ? (
+                          {line.mode === 'bus' || line.isUnidirectional ? (
                             <>
                               Frota: <strong>{line.trainsPerDirection}/{maxPerDir}</strong>{' '}
-                              ônibus
+                              {line.mode === 'bus' ? 'ônibus' : 'veíc.'}
                             </>
                           ) : (
                             <>
@@ -3311,6 +3328,20 @@ export default function App() {
                     >
                       Auto-Frota Pico {line.autoFleetPeak ? '✓' : ''}
                     </button>
+                    {line.mode !== 'bus' && (
+                      <button
+                        className={`btn btn-xs ${line.isUnidirectional ? 'btn-primary' : 'btn-ghost'}`}
+                        onClick={() => handleToggleUnidirectional(line.id)}
+                        title={
+                          lang === 'en'
+                            ? 'One-way / Circular loop (A → B → C → A)'
+                            : 'Sentido único / Linha circular (A → B → C → A)'
+                        }
+                      >
+                        {lang === 'en' ? 'One-Way' : 'Sentido Único'}{' '}
+                        {line.isUnidirectional ? '✓' : ''}
+                      </button>
+                    )}
                     {line.stationIds.length >= 3 && (
                       <button
                         className={`btn btn-xs ${line.isExpress ? 'btn-primary' : 'btn-ghost'}`}

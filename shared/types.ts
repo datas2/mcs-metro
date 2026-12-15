@@ -287,6 +287,7 @@ export interface TransitLine {
   isExpress?: boolean;
   expressStationIds?: string[];
   autoFleetPeak?: boolean;
+  isUnidirectional?: boolean;
   fleetAgeCycles?: number;
 }
 

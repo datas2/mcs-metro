@@ -318,7 +318,7 @@ export function computeSimulationSnapshot(
 
     if (forwardHops.length === 0) continue;
 
-    const isUnidirectional = line.mode === 'bus';
+    const isUnidirectional = line.mode === 'bus' || Boolean(line.isUnidirectional);
     const backwardHops: Hop[] = isUnidirectional
       ? []
       : [...forwardHops].reverse().map((hop) => ({

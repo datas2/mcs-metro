@@ -407,7 +407,7 @@ export function MetroMap({
 
     // Draw all line segments
     for (const line of lines) {
-      const isBus = line.mode === 'bus';
+      const isBus = line.mode === 'bus' || Boolean(line.isUnidirectional);
       const arrowSym = isBus ? '→' : '⇄';
       for (const seg of line.segments) {
         const from = stationsById.get(seg.fromStationId);
