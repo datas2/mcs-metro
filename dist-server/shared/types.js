@@ -85,9 +85,23 @@ export const STANDARD_STATION_COST_BY_MODE_MILLIONS = {
     ferry: 4,
     intercity: 55,
 };
+export const TERMINAL_COST_BY_MODE_MILLIONS = {
+    bus: 6,
+    trolleybus: 7.5,
+    ferry: 10,
+    brt: 12,
+    vlt: 14,
+    cable_car: 15,
+    monorail: 28,
+    metro: 58,
+    intercity: 85,
+};
 export function getStationBuildCostMillions(kind, mode) {
     if (kind === 'standard' && mode) {
         return STANDARD_STATION_COST_BY_MODE_MILLIONS[mode];
+    }
+    if (kind === 'terminal' && mode) {
+        return TERMINAL_COST_BY_MODE_MILLIONS[mode];
     }
     return STATION_KIND_SPECS[kind].costMillions;
 }
@@ -96,6 +110,12 @@ export function getStationRefundMillions(kind, buildCostMillions) {
         return Number((buildCostMillions * 0.65).toFixed(2));
     }
     return STATION_KIND_SPECS[kind].refundMillions;
+}
+export function getPromoteTerminalCostMillions(station, mode) {
+    const targetTerminal = getStationBuildCostMillions('terminal', mode);
+    const currentCost = station.buildCostMillions ??
+        getStationBuildCostMillions(station.kind ?? 'standard', mode);
+    return Math.max(4, Number((targetTerminal - currentCost * 0.5).toFixed(1)));
 }
 export const TRANSPORT_INVESTMENT_PER_CAPITA_BRL = 1200;
 export function calculateCityBudgetMillions(populationCount) {
@@ -202,6 +222,18 @@ export function getVehicleOperatingCostMillions(line) {
     }
     const c = Math.max(1, Math.min(3, line.wagons ?? 2));
     return Number((base * (c === 1 ? 0.75 : c === 2 ? 1.0 : 1.45)).toFixed(2));
+}
+export function getTotalFleetRenewalCostMillions(lines) {
+    const total = lines.reduce((acc, l) => {
+        if (l.segments.length === 0)
+            return acc;
+        const vehicles = l.mode === 'bus' || l.isUnidirectional
+            ? l.trainsPerDirection
+            : l.trainsPerDirection * 2;
+        const lineCost = Math.max(0.4, vehicles * getVehicleOperatingCostMillions(l) * 0.8);
+        return acc + lineCost;
+    }, 0);
+    return Number(total.toFixed(1));
 }
 export function getMaxFleetPerDirection(line) {
     const lineKm = line.segments.reduce((acc, s) => acc + s.distanceKm, 0);

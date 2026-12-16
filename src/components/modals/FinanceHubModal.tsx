@@ -3,6 +3,7 @@ import { BarChart3, Landmark, TrendingUp, Wallet, X } from 'lucide-react';
 import {
   INTERCITY_TIER_SPECS,
   LINE_MODE_SPECS,
+  getTotalFleetRenewalCostMillions,
   type BudgetMode,
   type IntercitySpeedTier,
   type LineMode,
@@ -509,8 +510,8 @@ export default function FinanceHubModal({
                   {isEn ? 'Loans & Fleet Renewal' : 'Empréstimos & Renovação de Frota'}
                 </span>
                 <button className="btn btn-xs btn-ghost" onClick={onRenewFleet}>
-                  {isEn ? 'Renew Fleet' : 'Renovar Frota'} (R${' '}
-                  {(lines.filter((l) => l.segments.length > 0).length * 4.5).toFixed(1)} mi)
+                  {isEn ? 'Renew Fleet' : 'Renovar Frota'} (
+                  {formatCurrencyMillions(getTotalFleetRenewalCostMillions(lines))})
                 </button>
               </div>
               <div className="loan-grid">

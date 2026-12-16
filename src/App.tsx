@@ -49,8 +49,10 @@ import {
   LINE_MODE_SPECS,
   STATION_KIND_SPECS,
   getMaxFleetPerDirection,
+  getPromoteTerminalCostMillions,
   getStationBuildCostMillions,
   getStationRefundMillions,
+  getTotalFleetRenewalCostMillions,
   getVehicleCapacity,
   isModeOperatingNow,
   type BudgetMode,
@@ -1230,9 +1232,15 @@ export default function App() {
   );
 
   const handlePromoteToTerminal = (stationId: string) => {
-    const upgradeCost = 25;
+    const st = stations.find((s) => s.id === stationId);
+    if (!st) return;
+    const connectedLine = lines.find((l) => l.stationIds.includes(stationId));
+    const refMode = connectedLine?.mode ?? effectivePreviewMode;
+    const upgradeCost = getPromoteTerminalCostMillions(st, refMode);
     if (budgetMode === 'realistic' && budgetMillions < upgradeCost) {
-      showToast(`Orçamento insuficiente para promover a Terminal (R$ ${upgradeCost} mi).`);
+      showToast(
+        `Orçamento insuficiente para promover a Terminal (${formatCurrencyMillions(upgradeCost)}).`
+      );
       return;
     }
     setStations((prev) =>
@@ -1241,13 +1249,16 @@ export default function App() {
           ? {
               ...s,
               kind: 'terminal',
+              buildCostMillions: Number(((s.buildCostMillions ?? 0) + upgradeCost).toFixed(2)),
               name: s.name.startsWith('Terminal') ? s.name : `Terminal ${s.name}`,
             }
           : s
       )
     );
     setBudgetMillions((prev) => Number((prev - upgradeCost).toFixed(1)));
-    showToast('Estação promovida a Terminal Centralizador (-R$ 25 mi)!');
+    showToast(
+      `Estação promovida a Terminal Centralizador (-${formatCurrencyMillions(upgradeCost)})!`
+    );
   };
 
   const handleSearchCity = async (e: React.FormEvent) => {
@@ -2057,16 +2068,18 @@ export default function App() {
       showToast('Nenhuma linha ativa para renovar frota.');
       return;
     }
-    const renewCost = Number((activeLines.length * 4.5).toFixed(1));
+    const renewCost = getTotalFleetRenewalCostMillions(lines);
     if (budgetMode === 'realistic' && budgetMillions < renewCost) {
       showToast(
-        `Orçamento insuficiente (precisa de R$ ${renewCost.toFixed(1)} mi para renovar a frota).`
+        `Orçamento insuficiente (precisa de ${formatCurrencyMillions(renewCost)} para renovar a frota).`
       );
       return;
     }
     setBudgetMillions((prev) => Number((prev - renewCost).toFixed(1)));
     setLines((prev) => prev.map((l) => ({ ...l, fleetAgeCycles: 0 })));
-    showToast(`Frota renovada (-R$ ${renewCost.toFixed(1)} mi)! Manutenção reduzida.`);
+    showToast(
+      `Frota renovada (-${formatCurrencyMillions(renewCost)})! Manutenção reduzida.`
+    );
   };
 
   const handleSuggestCorridor = () => {
@@ -2822,7 +2835,11 @@ export default function App() {
                 title="Integra todos os modais (urbanos, hidroviários e regionais)"
               >
                 <strong>Terminal Centralizador</strong>
-                <span className="mode-cap">R$ 42 mi</span>
+                <span className="mode-cap">
+                  {formatCurrencyMillions(
+                    getStationBuildCostMillions('terminal', effectivePreviewMode)
+                  )}
+                </span>
               </button>
             </div>
 
@@ -3101,7 +3118,15 @@ export default function App() {
                   className="btn btn-xs btn-ghost"
                   onClick={() => handlePromoteToTerminal(selectedStation.id)}
                 >
-                  Promover para Terminal Centralizador (-R$ 25 mi)
+                  Promover para Terminal Centralizador (-
+                  {formatCurrencyMillions(
+                    getPromoteTerminalCostMillions(
+                      selectedStation,
+                      lines.find((l) => l.stationIds.includes(selectedStation.id))
+                        ?.mode ?? effectivePreviewMode
+                    )
+                  )}
+                  )
                 </button>
               )}
             </div>

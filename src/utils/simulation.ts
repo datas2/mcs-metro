@@ -541,7 +541,10 @@ export function computeSimulationSnapshot(
       ? totalTrains * getVehicleOperatingCostMillions(line) * 0.006
       : 0;
     const lineMaintCost = isOperating
-      ? totalTrains * 0.0003 * (1 + Math.min(10, (line.fleetAgeCycles ?? 0) * 0.04))
+      ? totalTrains *
+        getVehicleOperatingCostMillions(line) *
+        0.0012 *
+        (1 + Math.min(10, (line.fleetAgeCycles ?? 0) * 0.04))
       : 0;
     totalOperatingCostPerCycle += lineOpCost;
     totalMaintenancePerCycle += lineMaintCost;
