@@ -522,7 +522,7 @@ export default function App() {
           (budgetModeRef.current === 'creative'
             ? prev + netApplied
             : Math.max(0, prev + netApplied)
-          ).toFixed(1)
+          ).toFixed(3)
         )
       );
 
@@ -2395,7 +2395,8 @@ export default function App() {
                   className={`finance-sub ${liveStats.economy.netPerCycleMillions >= 0 ? 'pos' : 'neg'}`}
                 >
                   {liveStats.economy.netPerCycleMillions >= 0 ? '+' : ''}
-                  R$ {liveStats.economy.netPerCycleMillions.toFixed(1).replace('.', ',')} mi/ciclo
+                  {formatCurrencyMillions(liveStats.economy.netPerCycleMillions)}/
+                  {lang === 'en' ? 'cycle' : 'ciclo'}
                   {budgetMode === 'creative' ? ' • ∞' : ''}
                 </span>
               ) : (

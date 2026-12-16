@@ -41,6 +41,8 @@ export interface ActiveTrain {
   elevation: TrackElevation;
   isDwelling: boolean;
   isCompact: boolean;
+  passengersOnBoard: number;
+  capacity: number;
   lat: number;
   lng: number;
   bearing: number;
@@ -386,7 +388,7 @@ export function computeSimulationSnapshot(
       if (isTerminal && linesHere >= 2) {
         stationMult += 0.35 + Math.max(0, modesHere - 1) * 0.2;
         multimodalBonusPct += Math.round((stationMult - 1) * 100);
-        totalTerminalIntegrationBonus += 0.08;
+        totalTerminalIntegrationBonus += 0.002;
       } else if (linesHere >= 2) {
         stationMult += 0.15 + Math.max(0, modesHere - 1) * 0.1;
         multimodalBonusPct += Math.round((stationMult - 1) * 100);
@@ -395,7 +397,7 @@ export function computeSimulationSnapshot(
       const hubType = hasPortOrAirportConnection(st, city);
       if (hubType) {
         stationMult += 0.4;
-        portAirportRevenueBonus += 0.12;
+        portAirportRevenueBonus += 0.003;
         if (!portOrAirportTag || hubType === 'airport') {
           portOrAirportTag = hubType;
         }
@@ -506,17 +508,17 @@ export function computeSimulationSnapshot(
     const dailyRiders = Math.min(maxDailyFleetCapacity, rawDailyRiders);
     totalDailyRiders += dailyRiders;
 
-    // Realistic revenue yield per cycle scaled by riders, capped fare elasticity & fleet capacity
+    // Realistic revenue yield per cycle (1 cycle ≈ 0.6 operational days):
+    // actual daily riders * actual ticket price (BRL) * 0.6 / 1,000,000 -> R$ Millions
     const transferDiscount =
       tariffConfig.integrationEnabled && multimodalBonusPct > 0 ? 0.84 : 1.0;
-    const effectiveFareForYield = Math.min(28, lineFareBrl);
     const lineRevenue = isOperating
-      ? dailyRiders * effectiveFareForYield * 0.0000045 * transferDiscount +
+      ? (dailyRiders * lineFareBrl * 0.6) / 1_000_000 * transferDiscount +
         portAirportRevenueBonus
       : 0;
     totalTicketRevenuePerCycle += lineRevenue;
     revenueByModeMillions[line.mode] = Number(
-      (revenueByModeMillions[line.mode] + lineRevenue).toFixed(2)
+      (revenueByModeMillions[line.mode] + lineRevenue).toFixed(4)
     );
 
     const avgTripMinutes = Math.max(
@@ -536,15 +538,15 @@ export function computeSimulationSnapshot(
       : 0;
 
     const lineOpCost = isOperating
-      ? totalTrains * getVehicleOperatingCostMillions(line)
+      ? totalTrains * getVehicleOperatingCostMillions(line) * 0.006
       : 0;
     const lineMaintCost = isOperating
-      ? totalTrains * (0.04 + Math.min(0.12, (line.fleetAgeCycles ?? 0) * 0.004))
+      ? totalTrains * 0.0003 * (1 + Math.min(10, (line.fleetAgeCycles ?? 0) * 0.04))
       : 0;
     totalOperatingCostPerCycle += lineOpCost;
     totalMaintenancePerCycle += lineMaintCost;
     operatingCostByModeMillions[line.mode] = Number(
-      (operatingCostByModeMillions[line.mode] + lineOpCost).toFixed(2)
+      (operatingCostByModeMillions[line.mode] + lineOpCost).toFixed(4)
     );
 
     totalActiveRiders += activeRiders;
@@ -569,8 +571,8 @@ export function computeSimulationSnapshot(
       isOperating,
       effectiveTrainsPerDirection,
       isExpress,
-      revenuePerCycleMillions: Number(lineRevenue.toFixed(2)),
-      operatingCostPerCycleMillions: Number(lineOpCost.toFixed(2)),
+      revenuePerCycleMillions: Number(lineRevenue.toFixed(4)),
+      operatingCostPerCycleMillions: Number(lineOpCost.toFixed(4)),
     };
 
     if (!isOperating) continue;
@@ -609,6 +611,19 @@ export function computeSimulationSnapshot(
         Math.max(stationArrivalFactor.get(sid) ?? 0, headwaySec)
       );
 
+      const perVehicleAvg = totalTrains > 0 ? activeRiders / totalTrains : 0;
+      const vehicleWave = 0.85 + 0.3 * Math.sin(i * 1.7 + simTimeSeconds * 0.4);
+      const passengersOnBoard =
+        activeRiders > 0
+          ? Math.max(
+              1,
+              Math.min(
+                Math.round(trainCapacity * 1.15),
+                Math.round(perVehicleAvg * vehicleWave)
+              )
+            )
+          : 0;
+
       trains.push({
         id: `${line.id}-train-${i + 1}`,
         lineId: line.id,
@@ -621,6 +636,8 @@ export function computeSimulationSnapshot(
         elevation: chosenHop.elevation,
         isDwelling,
         isCompact: totalTrains > 12,
+        passengersOnBoard,
+        capacity: trainCapacity,
         lat: pos.lat,
         lng: pos.lng,
         bearing,
@@ -715,34 +732,34 @@ export function computeSimulationSnapshot(
   if (activeEvent?.severity === 'crisis') satisfactionScore -= 6;
   const satisfactionPct = Math.max(15, Math.min(100, Math.round(satisfactionScore)));
 
-  // Municipal subsidy unlocked by high satisfaction (>= 68%)
+  // Municipal subsidy proportional to ticket revenue (10%–20%) when satisfaction >= 68%
   const subsidyPerCycleMillions =
     activeLineCount > 0 && satisfactionPct >= 68
       ? Number(
-          (((satisfactionPct - 60) / 40) * 3.8 + Math.min(2.5, activeLineCount * 0.35)).toFixed(2)
+          (totalTicketRevenuePerCycle * ((satisfactionPct - 60) / 200)).toFixed(4)
         )
       : 0;
 
   if (activeEvent?.id === 'track_works' && activeLineCount > 0) {
-    totalMaintenancePerCycle += 0.35;
+    totalMaintenancePerCycle += 0.005;
   }
 
-  // Economy calculation per 15s simulation cycle
+  // Economy calculation per simulation cycle
   const revenuePerCycleMillions = Number(
     (
       totalTicketRevenuePerCycle +
       (tariffConfig.integrationEnabled ? totalTerminalIntegrationBonus : 0)
-    ).toFixed(2)
+    ).toFixed(4)
   );
-  const operatingCostPerCycleMillions = Number(totalOperatingCostPerCycle.toFixed(2));
-  const maintenancePerCycleMillions = Number(totalMaintenancePerCycle.toFixed(2));
+  const operatingCostPerCycleMillions = Number(totalOperatingCostPerCycle.toFixed(4));
+  const maintenancePerCycleMillions = Number(totalMaintenancePerCycle.toFixed(4));
   const netPerCycleMillions = Number(
     (
       revenuePerCycleMillions +
       subsidyPerCycleMillions -
       operatingCostPerCycleMillions -
       maintenancePerCycleMillions
-    ).toFixed(2)
+    ).toFixed(4)
   );
 
   const connectedStations = stations.filter((s) => (stationLinesMap.get(s.id)?.length ?? 0) > 0);

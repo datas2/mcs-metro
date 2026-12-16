@@ -360,7 +360,7 @@ export const LINE_MODE_SPECS = {
         trainCapacity: 110,
         implementationCostMillions: 6,
         costMultiplier: 0.35,
-        operatingCostPerVehicleMillions: 0.35,
+        operatingCostPerVehicleMillions: 0.12,
         allowedElevations: ['aerial'],
         description: 'Cabo aéreo ideal para morros, rios e vãos sem trânsito.',
     },

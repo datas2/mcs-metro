@@ -960,6 +960,7 @@ export function MetroMap({
               interactive: true,
             });
             marker.bindTooltip('', { direction: 'top', offset: [0, -8] });
+            marker.bindPopup('', { offset: [0, -8] });
             marker.addTo(trainsLayer);
             trainMarkersRef.current.set(train.id, marker);
           } else {
@@ -983,9 +984,12 @@ export function MetroMap({
           const status = train.isDwelling
             ? `Embarque em ${train.nextStationName}`
             : `Próx: ${train.nextStationName}`;
-          marker.setTooltipContent(
-            `<strong>${train.lineCode} (${modeLabel}) ${dirArrow}</strong><br/>Sentido: ${train.terminusName}<br/>${status} • ${elevLabel}`
+          const occPct = Math.round(
+            (train.passengersOnBoard / Math.max(1, train.capacity)) * 100
           );
+          const infoHtml = `<strong>${train.lineCode} (${modeLabel}) ${dirArrow}</strong><br/>Passageiros: <strong>${train.passengersOnBoard} / ${train.capacity}</strong> (${occPct}%)<br/>Sentido: ${train.terminusName}<br/>${status} • ${elevLabel}`;
+          marker.setTooltipContent(infoHtml);
+          marker.setPopupContent(infoHtml);
         }
       }
 

@@ -203,7 +203,7 @@ export default function FinanceHubModal({
               <div className="dossier-stat-box">
                 <span className="stat-label">{isEn ? 'Revenue / Cycle' : 'Receita / Ciclo'}</span>
                 <strong className="accent">
-                  +R$ {(liveStats?.economy.revenuePerCycleMillions ?? 0).toFixed(2).replace('.', ',')} mi
+                  +{formatCurrencyMillions(liveStats?.economy.revenuePerCycleMillions ?? 0)}
                 </strong>
               </div>
               <div className="dossier-stat-box">
@@ -211,7 +211,7 @@ export default function FinanceHubModal({
                   {isEn ? 'Municipal Subsidy' : 'Subsídio Municipal'}
                 </span>
                 <strong className="accent">
-                  +R$ {(liveStats?.economy.subsidyPerCycleMillions ?? 0).toFixed(2).replace('.', ',')} mi
+                  +{formatCurrencyMillions(liveStats?.economy.subsidyPerCycleMillions ?? 0)}
                 </strong>
               </div>
               <div className="dossier-stat-box">
@@ -219,7 +219,7 @@ export default function FinanceHubModal({
                   {isEn ? 'Fleet Cost / Cycle' : 'Custo Frota / Ciclo'}
                 </span>
                 <strong className="amber">
-                  -R$ {(liveStats?.economy.operatingCostPerCycleMillions ?? 0).toFixed(2).replace('.', ',')} mi
+                  -{formatCurrencyMillions(liveStats?.economy.operatingCostPerCycleMillions ?? 0)}
                 </strong>
               </div>
               <div className="dossier-stat-box">
@@ -227,7 +227,7 @@ export default function FinanceHubModal({
                   {isEn ? 'Fleet Maintenance' : 'Manutenção Frota'}
                 </span>
                 <strong className="amber">
-                  -R$ {(liveStats?.economy.maintenancePerCycleMillions ?? 0).toFixed(2).replace('.', ',')} mi
+                  -{formatCurrencyMillions(liveStats?.economy.maintenancePerCycleMillions ?? 0)}
                 </strong>
               </div>
               <div className="dossier-stat-box">
@@ -240,7 +240,7 @@ export default function FinanceHubModal({
                   }
                 >
                   {(liveStats?.economy.netPerCycleMillions ?? 0) >= 0 ? '+' : ''}
-                  R$ {(liveStats?.economy.netPerCycleMillions ?? 0).toFixed(2).replace('.', ',')} mi
+                  {formatCurrencyMillions(liveStats?.economy.netPerCycleMillions ?? 0)}
                 </strong>
               </div>
             </div>
@@ -255,7 +255,7 @@ export default function FinanceHubModal({
                     <div key={m} className="finance-mode-chip">
                       <span>{getModeLabel(lang, m)}</span>
                       <strong className={netMode >= 0 ? 'accent' : 'amber'}>
-                        {netMode >= 0 ? '+' : ''}R$ {netMode.toFixed(2).replace('.', ',')} mi
+                        {netMode >= 0 ? '+' : ''}{formatCurrencyMillions(netMode)}
                       </strong>
                     </div>
                   );
@@ -276,7 +276,7 @@ export default function FinanceHubModal({
                       title={`+${item.revenueMillions} mi / -${item.costMillions} mi`}
                     >
                       {item.timeLabel}: {item.netMillions >= 0 ? '+' : ''}
-                      R$ {item.netMillions.toFixed(2).replace('.', ',')} mi
+                      {formatCurrencyMillions(item.netMillions)}
                     </span>
                   ))}
                 </div>
@@ -706,7 +706,7 @@ export default function FinanceHubModal({
                           {row.line.code} — {row.line.name}
                         </strong>
                         <span className={row.net >= 0 ? 'accent' : 'amber'}>
-                          {row.net >= 0 ? '+' : ''}R$ {row.net.toFixed(2).replace('.', ',')} mi/
+                          {row.net >= 0 ? '+' : ''}{formatCurrencyMillions(row.net)}/
                           {isEn ? 'cycle' : 'ciclo'}
                         </span>
                       </div>
