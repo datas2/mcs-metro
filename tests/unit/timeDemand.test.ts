@@ -8,9 +8,9 @@ import {
 } from '../../src/utils/timeDemand';
 
 describe('Time Engine, Holidays & Mode Seasonality', () => {
-  it('advances 1 month in 10m (1x), 7m (2x), and 5m (4x)', () => {
+  it('advances 1 month in 15m (1x), 7m (2x), and 5m (4x)', () => {
     const minutesPerMonth = 43200;
-    assert.equal(Math.round(minutesPerMonth / getSimMinutesPerRealSecond(1)), 600);
+    assert.equal(Math.round(minutesPerMonth / getSimMinutesPerRealSecond(1)), 900);
     assert.equal(Math.round(minutesPerMonth / getSimMinutesPerRealSecond(2)), 420);
     assert.equal(Math.round(minutesPerMonth / getSimMinutesPerRealSecond(4)), 300);
     assert.equal(getSimMinutesPerRealSecond(0), 0);

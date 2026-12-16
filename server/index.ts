@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CITY_PRESETS } from './cities.js';
-import { fetchStationPoiSummary } from './poiService.js';
+import { fetchStationPoiSummary, pruneExpiredPoiCache } from './poiService.js';
 import {
   calculateCityBudgetMillions,
   type CityPole,
@@ -361,6 +361,7 @@ if (process.env.NODE_ENV === 'production') {
 export { app };
 
 if (process.env.NODE_ENV !== 'test') {
+  pruneExpiredPoiCache(CACHE_DIR).catch(() => undefined);
   app.listen(PORT, () => {
     console.log(`[mcs-metro] Node.js server listening on http://localhost:${PORT}`);
   });

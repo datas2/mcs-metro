@@ -2,7 +2,44 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { PoiCategory, StationPoiSummary } from '../shared/types.js';
 
-const memoryCache = new Map<string, StationPoiSummary>();
+export const POI_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+interface MemoryCacheEntry {
+  data: StationPoiSummary;
+  cachedAt: number;
+}
+
+const memoryCache = new Map<string, MemoryCacheEntry>();
+
+/**
+ * Deletes expired POI cache files (older than ttlMs) from cacheDir.
+ */
+export async function pruneExpiredPoiCache(
+  cacheDir: string,
+  ttlMs: number = POI_CACHE_TTL_MS
+): Promise<number> {
+  let removed = 0;
+  try {
+    const entries = await fs.readdir(cacheDir);
+    const now = Date.now();
+    for (const file of entries) {
+      if (!file.startsWith('poi_') || !file.endsWith('.json')) continue;
+      const fullPath = path.join(cacheDir, file);
+      try {
+        const stat = await fs.stat(fullPath);
+        if (now - stat.mtimeMs > ttlMs) {
+          await fs.unlink(fullPath);
+          removed += 1;
+        }
+      } catch {
+        // Ignore per-file stat/unlink errors
+      }
+    }
+  } catch {
+    // Ignore if cacheDir does not exist yet
+  }
+  return removed;
+}
 
 function gridKey(lat: number, lng: number): string {
   return `${lat.toFixed(2)}_${lng.toFixed(2)}`;
@@ -72,15 +109,25 @@ export async function fetchStationPoiSummary(
   cacheDir: string
 ): Promise<StationPoiSummary> {
   const key = gridKey(lat, lng);
+  const now = Date.now();
   const memHit = memoryCache.get(key);
-  if (memHit) return memHit;
+  if (memHit && now - memHit.cachedAt <= POI_CACHE_TTL_MS) {
+    return memHit.data;
+  }
+  if (memHit) {
+    memoryCache.delete(key);
+  }
 
   const cacheFile = path.join(cacheDir, `poi_${key}.json`);
   try {
-    const raw = await fs.readFile(cacheFile, 'utf-8');
-    const parsed = JSON.parse(raw) as StationPoiSummary;
-    memoryCache.set(key, parsed);
-    return parsed;
+    const stat = await fs.stat(cacheFile);
+    if (now - stat.mtimeMs <= POI_CACHE_TTL_MS) {
+      const raw = await fs.readFile(cacheFile, 'utf-8');
+      const parsed = JSON.parse(raw) as StationPoiSummary;
+      memoryCache.set(key, { data: parsed, cachedAt: stat.mtimeMs });
+      return parsed;
+    }
+    await fs.unlink(cacheFile).catch(() => undefined);
   } catch {
     // Cache miss — fetch from Overpass
   }
@@ -131,7 +178,7 @@ export async function fetchStationPoiSummary(
     constructionComplexityFactor: computeComplexityFactor(counts),
   };
 
-  memoryCache.set(key, summary);
+  memoryCache.set(key, { data: summary, cachedAt: Date.now() });
   try {
     await fs.mkdir(cacheDir, { recursive: true });
     await fs.writeFile(cacheFile, JSON.stringify(summary), 'utf-8');

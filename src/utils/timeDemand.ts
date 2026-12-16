@@ -63,11 +63,11 @@ export function getDayOfYearForMonthDay(monthIndex: number, dayOfMonth: number):
 }
 
 export function getSimMinutesPerRealSecond(simSpeed: number): number {
-  // 1 month (~43,200 sim minutes): 10m at 1x, 7m at 2x, 5m at 4x
+  // 1 month (~43,200 sim minutes): 15m at 1x, 7m at 2x, 5m at 4x
   if (simSpeed <= 0) return 0;
   if (simSpeed >= 4) return 43200 / 300; // 144 sim-min/s -> 5 min/month
   if (simSpeed >= 2) return 43200 / 420; // ~102.86 sim-min/s -> 7 min/month
-  return 43200 / 600; // 72 sim-min/s -> 10 min/month
+  return 43200 / 900; // 48 sim-min/s -> 15 min/month
 }
 
 export function getCalendarHoliday(
