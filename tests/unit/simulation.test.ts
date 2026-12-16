@@ -151,4 +151,61 @@ describe('Simulation Snapshot & Economy Realism', () => {
     assert.ok(peakSnap.trains.every((t) => t.direction === 'forward'));
     assert.ok(peakSnap.trains[0].terminusName.startsWith('Circular'));
   });
+
+  it('models larger queues at multimodal hubs and differentiates criticality by station kind', () => {
+    const hubStations: Station[] = [
+      { id: 'h1', name: 'Terminal Central', lat: -22.612, lng: -46.701, kind: 'terminal', createdAt: 1 },
+      { id: 'h2', name: 'Ponto Bairro', lat: -22.619, lng: -46.706, kind: 'bus_stop', createdAt: 2 },
+      { id: 'h3', name: 'Estação VLT', lat: -22.625, lng: -46.710, kind: 'standard', createdAt: 3 },
+    ];
+    const busLine: TransitLine = {
+      id: 'lb',
+      name: 'Bus',
+      code: 'B1',
+      color: '#2563eb',
+      mode: 'bus',
+      stationIds: ['h1', 'h2'],
+      segments: [{ id: 'sb', fromStationId: 'h1', toStationId: 'h2', elevation: 'street', distanceKm: 1.0, costMillions: 0.05 }],
+      trainsPerDirection: 2,
+    };
+    const vltLine: TransitLine = {
+      id: 'lv',
+      name: 'VLT',
+      code: 'V1',
+      color: '#16a34a',
+      mode: 'vlt',
+      stationIds: ['h1', 'h3'],
+      segments: [{ id: 'sv', fromStationId: 'h1', toStationId: 'h3', elevation: 'street', distanceKm: 1.8, costMillions: 20 }],
+      trainsPerDirection: 2,
+    };
+    const snap = computeSimulationSnapshot(
+      [busLine, vltLine],
+      hubStations,
+      10,
+      TEST_CITY,
+      DEFAULT_TARIFF_CONFIG,
+      60 * 1440 + 8 * 60,
+      null,
+      DEFAULT_OPERATING_SCHEDULES
+    );
+
+    const termQueue = snap.stationQueues['h1'];
+    const stopQueue = snap.stationQueues['h2'];
+    assert.equal(termQueue.integratedModesCount, 2);
+    assert.ok(termQueue.waitingCount > stopQueue.waitingCount);
+
+    // Passing existing station backlog increases queue and drains when lines have spare capacity
+    const withBacklog = computeSimulationSnapshot(
+      [busLine, vltLine],
+      hubStations,
+      10,
+      TEST_CITY,
+      DEFAULT_TARIFF_CONFIG,
+      60 * 1440 + 8 * 60,
+      null,
+      DEFAULT_OPERATING_SCHEDULES,
+      { h1: 120 }
+    );
+    assert.ok(withBacklog.stationQueues['h1'].waitingCount > termQueue.waitingCount);
+  });
 });

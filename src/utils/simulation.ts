@@ -100,6 +100,7 @@ export interface SimulationSnapshot {
   trains: ActiveTrain[];
   lineStats: Record<string, LineLiveStats>;
   stationQueues: Record<string, StationLiveQueue>;
+  nextStationBacklog: Record<string, number>;
   economy: EconomySnapshot;
   networkMetrics: NetworkPerformanceMetrics;
 }
@@ -129,7 +130,8 @@ export function computeSimulationSnapshot(
   tariffConfig: TariffConfig = DEFAULT_TARIFF_CONFIG,
   yearMinutes: number = INITIAL_YEAR_MINUTES,
   activeEvent: CityEvent | null = null,
-  operatingSchedules: Record<LineMode, ModeOperatingSchedule> = DEFAULT_OPERATING_SCHEDULES
+  operatingSchedules: Record<LineMode, ModeOperatingSchedule> = DEFAULT_OPERATING_SCHEDULES,
+  stationBacklog: Record<string, number> = {}
 ): SimulationSnapshot {
   const clock = parseYearMinutes(yearMinutes, city.id);
   const stationsById = new Map<string, Station>();
@@ -154,9 +156,11 @@ export function computeSimulationSnapshot(
   const trains: ActiveTrain[] = [];
   const lineStats: Record<string, LineLiveStats> = {};
   const stationQueues: Record<string, StationLiveQueue> = {};
+  const nextStationBacklog: Record<string, number> = {};
 
   const stationVisitIntervals = new Map<string, number>();
   const stationArrivalFactor = new Map<string, number>();
+  const stationArrivingCapacity = new Map<string, number>();
 
   let totalDailyRiders = 0;
   let totalOperatingCostPerCycle = 0;
@@ -613,6 +617,13 @@ export function computeSimulationSnapshot(
         sid,
         Math.max(stationArrivalFactor.get(sid) ?? 0, headwaySec)
       );
+      if (isDwelling || progress > 0.82) {
+        const relief = trainCapacity * (isDwelling ? 0.5 : 0.25);
+        stationArrivingCapacity.set(
+          sid,
+          (stationArrivingCapacity.get(sid) ?? 0) + relief
+        );
+      }
 
       const perVehicleAvg = totalTrains > 0 ? activeRiders / totalTrains : 0;
       const vehicleWave = 0.85 + 0.3 * Math.sin(i * 1.7 + simTimeSeconds * 0.4);
@@ -680,23 +691,70 @@ export function computeSimulationSnapshot(
       clock.monthIndex
     );
     const paxPerMinute = ((imp.dailyPassengers * timeMult + poiExtra) * 0.11) / 60;
+    const densityFactor = 0.7 + Math.min(2.2, imp.population5km / 180_000);
+    const transferMult =
+      1 + Math.max(0, linesHere - 1) * 0.42 + Math.max(0, modesHere - 1) * 0.38;
     const headwayFactor = Math.min(2.5, (stationArrivalFactor.get(st.id) ?? 6) / 6);
-    const cyclePhase = stationVisitIntervals.get(st.id) ?? 0.5;
     const jitter = 0.88 + 0.24 * Math.sin(simTimeSeconds * 0.7 + st.lat * 100);
 
+    const rawWaiting =
+      paxPerMinute * 2.6 * densityFactor * transferMult * headwayFactor * jitter;
+    const prevBacklog = stationBacklog[st.id] ?? 0;
+    const arrivingCap = stationArrivingCapacity.get(st.id) ?? 0;
+    const boardingRelief = Math.min(
+      (rawWaiting + prevBacklog) * 0.55,
+      arrivingCap * 0.45
+    );
     const waitingCount = Math.max(
       4,
-      Math.round(paxPerMinute * 2.2 * headwayFactor * (0.25 + cyclePhase) * jitter)
+      Math.round(rawWaiting + prevBacklog - boardingRelief)
     );
 
-    // Centralizing Terminals have 2.2x larger platform capacity before crowding
-    const capMult = isTerminal ? 2.2 : 1.0;
+    const kind = st.kind ?? 'standard';
+    const hasHeavyRail =
+      stationModesMap.get(st.id)?.has('metro') ||
+      stationModesMap.get(st.id)?.has('monorail');
+    const thresholds =
+      kind === 'bus_stop'
+        ? { critical: 38, high: 24, medium: 12 }
+        : kind === 'pier'
+          ? { critical: 120, high: 75, medium: 35 }
+          : kind === 'regional_station'
+            ? { critical: 280, high: 160, medium: 75 }
+            : kind === 'terminal'
+              ? { critical: 420, high: 260, medium: 120 }
+              : hasHeavyRail
+                ? { critical: 220, high: 130, medium: 60 }
+                : { critical: 95, high: 55, medium: 25 };
+
+    // Carryover spillover: when serving lines are near/over capacity (>= 90%), unboarded riders accumulate;
+    // when lines have spare capacity (< 85%), backlog drains gradually.
+    const servingLines = stationLinesMap.get(st.id) ?? [];
+    const maxLineOcc = servingLines.reduce(
+      (max, l) => Math.max(max, lineStats[l.id]?.occupancyPct ?? 0),
+      0
+    );
+    let updatedBacklog = prevBacklog;
+    if (maxLineOcc >= 90) {
+      const overflowRate = Math.min(0.45, (maxLineOcc - 85) / 100);
+      updatedBacklog = Math.min(
+        Math.round(thresholds.critical * 1.4),
+        Math.round(prevBacklog + rawWaiting * overflowRate)
+      );
+    } else if (prevBacklog > 0) {
+      const drainAmount = Math.max(2, Math.round(prevBacklog * 0.28 + boardingRelief * 0.25));
+      updatedBacklog = Math.max(0, prevBacklog - drainAmount);
+    }
+    if (updatedBacklog > 0) {
+      nextStationBacklog[st.id] = updatedBacklog;
+    }
+
     const demandLevel: StationLiveQueue['demandLevel'] =
-      waitingCount >= 180 * capMult
+      waitingCount >= thresholds.critical
         ? 'critical'
-        : waitingCount >= 100 * capMult
+        : waitingCount >= thresholds.high
           ? 'high'
-          : waitingCount >= 45 * capMult
+          : waitingCount >= thresholds.medium
             ? 'medium'
             : 'low';
 
@@ -780,6 +838,7 @@ export function computeSimulationSnapshot(
     trains,
     lineStats,
     stationQueues,
+    nextStationBacklog,
     economy: {
       revenuePerCycleMillions,
       subsidyPerCycleMillions,

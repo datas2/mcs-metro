@@ -1915,6 +1915,8 @@ export default function App() {
     setLines((prev) => [...prev, created]);
     setBudgetMillions((prev) => Number((prev - setupCost).toFixed(2)));
     setActiveLineId(created.id);
+    setConnectFromStationId(null);
+    setPendingWaypoints([]);
     setActiveElevation(spec.allowedElevations[0]);
     setShowNewLineModal(false);
     setTool('connect');
@@ -3195,7 +3197,11 @@ export default function App() {
                     <button
                       key={line.id}
                       className={`line-chip ${activeLine?.id === line.id ? 'active' : ''}`}
-                      onClick={() => setActiveLineId(line.id)}
+                      onClick={() => {
+                        setActiveLineId(line.id);
+                        setConnectFromStationId(null);
+                        setPendingWaypoints([]);
+                      }}
                     >
                       <span
                         className="line-swatch"
@@ -3440,7 +3446,11 @@ export default function App() {
                 <div
                   key={line.id}
                   className={`line-card ${activeLine?.id === line.id ? 'active' : ''}`}
-                  onClick={() => setActiveLineId(line.id)}
+                  onClick={() => {
+                        setActiveLineId(line.id);
+                        setConnectFromStationId(null);
+                        setPendingWaypoints([]);
+                      }}
                 >
                   <div className="line-card-top">
                     <div className="line-card-id">

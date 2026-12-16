@@ -128,6 +128,7 @@ export function MetroMap({
   const trainsLayerRef = useRef<L.LayerGroup | null>(null);
   const trainMarkersRef = useRef<Map<string, L.Marker>>(new Map());
   const yearMinutesRef = useRef<number>(INITIAL_YEAR_MINUTES);
+  const stationBacklogRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
     if (jumpToYearMinutes) {
@@ -959,8 +960,12 @@ export function MetroMap({
         curTariff,
         yearMinutesRef.current,
         curEvent,
-        curSchedules
+        curSchedules,
+        stationBacklogRef.current
       );
+      if (curSpeed > 0) {
+        stationBacklogRef.current = snapshot.nextStationBacklog;
+      }
 
       // Update waiting passenger badges & hover tooltip on station pins
       const stationsById = new Map<string, Station>();
