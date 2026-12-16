@@ -8,11 +8,10 @@ import {
 } from '../../src/utils/timeDemand';
 
 describe('Time Engine, Holidays & Mode Seasonality', () => {
-  it('advances 1 month in 15m (1x), 7m (2x), and 5m (4x)', () => {
-    const minutesPerMonth = 43200;
-    assert.equal(Math.round(minutesPerMonth / getSimMinutesPerRealSecond(1)), 900);
-    assert.equal(Math.round(minutesPerMonth / getSimMinutesPerRealSecond(2)), 420);
-    assert.equal(Math.round(minutesPerMonth / getSimMinutesPerRealSecond(4)), 300);
+  it('uses fluid pace at 1x (3 sim-min/s), brisk at 2x, and 5m/month fast-forward at 4x', () => {
+    assert.equal(getSimMinutesPerRealSecond(1), 3);
+    assert.equal(getSimMinutesPerRealSecond(2), 15);
+    assert.equal(Math.round(43200 / getSimMinutesPerRealSecond(4)), 300);
     assert.equal(getSimMinutesPerRealSecond(0), 0);
   });
 

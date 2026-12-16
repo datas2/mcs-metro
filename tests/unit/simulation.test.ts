@@ -105,8 +105,25 @@ describe('Simulation Snapshot & Economy Realism', () => {
     assert.ok(snap.economy.netPerCycleMillions < 0.1, `Expected < 0.1M/cycle, got ${snap.economy.netPerCycleMillions}`);
     assert.ok(snap.economy.subsidyPerCycleMillions < 0.05);
     for (const train of snap.trains) {
-      assert.ok(train.passengersOnBoard >= 1 && train.passengersOnBoard <= Math.round(train.capacity * 1.15));
+      assert.ok(train.passengersOnBoard >= 1 && train.passengersOnBoard <= Math.round(train.capacity * 1.2));
     }
+
+    // Passengers on board must remain locked while traveling between A and B,
+    // even if clock.hour jumps from 08:00 peak to 14:00 off-peak mid-hop.
+    const snapLater = computeSimulationSnapshot(
+      [busLine],
+      STATIONS,
+      15.5,
+      TEST_CITY,
+      DEFAULT_TARIFF_CONFIG,
+      60 * 1440 + 14 * 60,
+      null,
+      DEFAULT_OPERATING_SCHEDULES,
+      snap.nextStationBacklog,
+      snap.nextVehicleStates
+    );
+    assert.equal(snapLater.trains[0].nextStationName, snap.trains[0].nextStationName);
+    assert.equal(snapLater.trains[0].passengersOnBoard, snap.trains[0].passengersOnBoard);
   });
 
   it('supports unidirectional circular VLT and Auto-Fleet Peak scaling', () => {

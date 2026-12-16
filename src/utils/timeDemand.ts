@@ -63,11 +63,13 @@ export function getDayOfYearForMonthDay(monthIndex: number, dayOfMonth: number):
 }
 
 export function getSimMinutesPerRealSecond(simSpeed: number): number {
-  // 1 month (~43,200 sim minutes): 15m at 1x, 7m at 2x, 5m at 4x
+  // 1x: fluid pace (~3 sim-min/s -> ~15 sim-min in 5s, matching A->B trips)
+  // 2x: brisk pace (15 sim-min/s)
+  // 4x: fast-forward (144 sim-min/s -> 1 month in 5 real minutes)
   if (simSpeed <= 0) return 0;
   if (simSpeed >= 4) return 43200 / 300; // 144 sim-min/s -> 5 min/month
-  if (simSpeed >= 2) return 43200 / 420; // ~102.86 sim-min/s -> 7 min/month
-  return 43200 / 900; // 48 sim-min/s -> 15 min/month
+  if (simSpeed >= 2) return 15; // 15 sim-min/s
+  return 3; // 3 sim-min/s (fluid real-time feel)
 }
 
 export function getCalendarHoliday(

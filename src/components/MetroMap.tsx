@@ -22,6 +22,7 @@ import { getSegmentPoiCostFactor } from '../utils/poiEngine';
 import {
   computeSimulationSnapshot,
   type SimulationSnapshot,
+  type VehicleLoadState,
 } from '../utils/simulation';
 import { INITIAL_YEAR_MINUTES, getSimMinutesPerRealSecond, MINUTES_PER_YEAR } from '../utils/timeDemand';
 
@@ -129,6 +130,7 @@ export function MetroMap({
   const trainMarkersRef = useRef<Map<string, L.Marker>>(new Map());
   const yearMinutesRef = useRef<number>(INITIAL_YEAR_MINUTES);
   const stationBacklogRef = useRef<Record<string, number>>({});
+  const vehicleStatesRef = useRef<Record<string, VehicleLoadState>>({});
 
   useEffect(() => {
     if (jumpToYearMinutes) {
@@ -961,10 +963,12 @@ export function MetroMap({
         yearMinutesRef.current,
         curEvent,
         curSchedules,
-        stationBacklogRef.current
+        stationBacklogRef.current,
+        vehicleStatesRef.current
       );
       if (curSpeed > 0) {
         stationBacklogRef.current = snapshot.nextStationBacklog;
+        vehicleStatesRef.current = snapshot.nextVehicleStates;
       }
 
       // Update waiting passenger badges & hover tooltip on station pins

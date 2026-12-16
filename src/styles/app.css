@@ -1204,8 +1204,16 @@ body,
 }
 
 .station-pin.queue-critical .station-dot {
+  background: #dc2626;
+  border-color: #fecaca;
   box-shadow: 0 0 0 6px rgba(239, 68, 68, 0.55);
   animation: pulseRing 1.2s infinite;
+}
+
+.station-pin.is-terminal.queue-critical .station-dot {
+  background: #dc2626;
+  border-color: #fecaca;
+  color: #ffffff;
 }
 
 @keyframes pulseBadge {

@@ -95,12 +95,18 @@ export interface NetworkPerformanceMetrics {
   satisfactionPct: number;
 }
 
+export interface VehicleLoadState {
+  passengers: number;
+  lastHopKey: string;
+}
+
 export interface SimulationSnapshot {
   clock: ParsedClock;
   trains: ActiveTrain[];
   lineStats: Record<string, LineLiveStats>;
   stationQueues: Record<string, StationLiveQueue>;
   nextStationBacklog: Record<string, number>;
+  nextVehicleStates: Record<string, VehicleLoadState>;
   economy: EconomySnapshot;
   networkMetrics: NetworkPerformanceMetrics;
 }
@@ -131,7 +137,8 @@ export function computeSimulationSnapshot(
   yearMinutes: number = INITIAL_YEAR_MINUTES,
   activeEvent: CityEvent | null = null,
   operatingSchedules: Record<LineMode, ModeOperatingSchedule> = DEFAULT_OPERATING_SCHEDULES,
-  stationBacklog: Record<string, number> = {}
+  stationBacklog: Record<string, number> = {},
+  vehicleStates: Record<string, VehicleLoadState> = {}
 ): SimulationSnapshot {
   const clock = parseYearMinutes(yearMinutes, city.id);
   const stationsById = new Map<string, Station>();
@@ -157,6 +164,7 @@ export function computeSimulationSnapshot(
   const lineStats: Record<string, LineLiveStats> = {};
   const stationQueues: Record<string, StationLiveQueue> = {};
   const nextStationBacklog: Record<string, number> = {};
+  const nextVehicleStates: Record<string, VehicleLoadState> = {};
 
   const stationVisitIntervals = new Map<string, number>();
   const stationArrivalFactor = new Map<string, number>();
@@ -530,15 +538,30 @@ export function computeSimulationSnapshot(
       Math.round(oneWayRealMinutes * 0.58 + headwayMinutes * 0.35)
     );
 
-    const peakHourRiders = dailyRiders * 0.115;
-    const wave = 1 + 0.14 * Math.sin(simTimeSeconds * 0.25);
+    const isPeakHour =
+      (clock.hour >= 7 && clock.hour <= 9) ||
+      (clock.hour >= 17 && clock.hour <= 19);
+    const isLateNight = clock.hour >= 0 && clock.hour <= 4;
+    const hourlyShare = isPeakHour
+      ? 0.175
+      : isLateNight
+        ? 0.015
+        : clock.hour >= 10 && clock.hour <= 16
+          ? 0.075
+          : 0.045;
+
+    const currentHourRiders = dailyRiders * hourlyShare;
+    const effectiveBoardedMinutes = Math.max(12, avgTripMinutes + headwayMinutes * 0.45);
+    const totalLineCapacity = totalTrains * trainCapacity;
     const activeRiders = isOperating
-      ? Math.max(25, Math.round(((peakHourRiders * avgTripMinutes) / 60) * wave))
+      ? Math.min(
+          Math.round(totalLineCapacity * 1.2),
+          Math.max(10, Math.round((currentHourRiders * effectiveBoardedMinutes) / 60))
+        )
       : 0;
 
-    const totalLineCapacity = totalTrains * trainCapacity;
     const occupancyPct = isOperating
-      ? Math.min(140, Math.max(4, Math.round((activeRiders / totalLineCapacity) * 100)))
+      ? Math.min(120, Math.max(3, Math.round((activeRiders / totalLineCapacity) * 100)))
       : 0;
 
     const lineOpCost = isOperating
@@ -586,13 +609,18 @@ export function computeSimulationSnapshot(
 
     for (let i = 0; i < totalTrains; i++) {
       const phaseOffset = (i / totalTrains) * roundTripDuration;
-      let t = (simTimeSeconds + phaseOffset) % roundTripDuration;
+      const totalElapsed = simTimeSeconds + phaseOffset;
+      const tripCycle = Math.floor(totalElapsed / roundTripDuration);
+      let t = totalElapsed % roundTripDuration;
       if (t < 0) t += roundTripDuration;
 
       let chosenHop = roundTripHops[0];
-      for (const hop of roundTripHops) {
+      let chosenHopIndex = 0;
+      for (let hIdx = 0; hIdx < roundTripHops.length; hIdx++) {
+        const hop = roundTripHops[hIdx];
         if (t <= hop.totalTimeSec) {
           chosenHop = hop;
+          chosenHopIndex = hIdx;
           break;
         }
         t -= hop.totalTimeSec;
@@ -625,21 +653,46 @@ export function computeSimulationSnapshot(
         );
       }
 
+      // Physical per-vehicle passenger state: locked while traveling A -> B,
+      // only updates when arriving/departing at a station (new hopKey).
+      const trainId = `${line.id}-train-${i + 1}`;
+      const hopKey = `${chosenHopIndex}:${tripCycle}`;
+      const prevState = vehicleStates[trainId];
       const perVehicleAvg = totalTrains > 0 ? activeRiders / totalTrains : 0;
-      const vehicleWave = 0.85 + 0.3 * Math.sin(i * 1.7 + simTimeSeconds * 0.4);
-      const passengersOnBoard =
-        activeRiders > 0
-          ? Math.max(
-              1,
-              Math.min(
-                Math.round(trainCapacity * 1.15),
-                Math.round(perVehicleAvg * vehicleWave)
-              )
-            )
-          : 0;
+      const maxCrushCap = Math.round(trainCapacity * 1.2);
+      const hopSeed = Math.sin((i + 1) * 1.7 + chosenHopIndex * 2.3 + tripCycle * 0.9);
+
+      let passengersOnBoard: number;
+      if (!prevState) {
+        passengersOnBoard =
+          activeRiders > 0
+            ? Math.max(1, Math.min(maxCrushCap, Math.round(perVehicleAvg * (0.9 + 0.2 * hopSeed))))
+            : 0;
+      } else if (prevState.lastHopKey !== hopKey) {
+        const isTerminus =
+          !isCircular &&
+          (chosenHopIndex === 0 || chosenHopIndex === forwardHops.length);
+        const alightFrac = isTerminus ? 0.72 : 0.28 + 0.14 * Math.abs(hopSeed);
+        const afterAlight = Math.max(0, Math.round(prevState.passengers * (1 - alightFrac)));
+        const targetBoard = Math.max(
+          4,
+          Math.round(perVehicleAvg * (0.35 + 0.25 * Math.abs(hopSeed)))
+        );
+        passengersOnBoard =
+          activeRiders > 0
+            ? Math.max(1, Math.min(maxCrushCap, afterAlight + targetBoard))
+            : 0;
+      } else {
+        passengersOnBoard = prevState.passengers;
+      }
+
+      nextVehicleStates[trainId] = {
+        passengers: passengersOnBoard,
+        lastHopKey: hopKey,
+      };
 
       trains.push({
-        id: `${line.id}-train-${i + 1}`,
+        id: trainId,
         lineId: line.id,
         lineCode: line.code,
         lineColor: line.color,
@@ -675,6 +728,21 @@ export function computeSimulationSnapshot(
       continue;
     }
 
+    const servingLines = stationLinesMap.get(st.id) ?? [];
+    const anyOperatingAtStation = servingLines.some(
+      (l) => lineStats[l.id]?.isOperating
+    );
+    if (!anyOperatingAtStation) {
+      stationQueues[st.id] = {
+        stationId: st.id,
+        waitingCount: 0,
+        demandLevel: 'low',
+        integratedModesCount: modesHere,
+        isTerminal,
+      };
+      continue;
+    }
+
     const imp =
       st.impact ?? estimateStationImpact(st.lat, st.lng, city, [], 'underground');
     const timeMult = getTimeDemandMultiplier(
@@ -690,23 +758,26 @@ export function computeSimulationSnapshot(
       clock.hour,
       clock.monthIndex
     );
-    const paxPerMinute = ((imp.dailyPassengers * timeMult + poiExtra) * 0.11) / 60;
-    const densityFactor = 0.7 + Math.min(2.2, imp.population5km / 180_000);
+    const paxPerMinute = ((imp.dailyPassengers * timeMult + poiExtra) * 0.14) / 60;
+    const densityFactor = 0.75 + Math.min(2.2, imp.population5km / 160_000);
     const transferMult =
-      1 + Math.max(0, linesHere - 1) * 0.42 + Math.max(0, modesHere - 1) * 0.38;
-    const headwayFactor = Math.min(2.5, (stationArrivalFactor.get(st.id) ?? 6) / 6);
-    const jitter = 0.88 + 0.24 * Math.sin(simTimeSeconds * 0.7 + st.lat * 100);
+      1 + Math.max(0, linesHere - 1) * 0.45 + Math.max(0, modesHere - 1) * 0.4;
+    const avgWaitMin = Math.max(
+      1.8,
+      Math.min(16, ((stationArrivalFactor.get(st.id) ?? 6) / 6) * 3.8)
+    );
+    const jitter = 0.86 + 0.28 * Math.sin(simTimeSeconds * 0.7 + st.lat * 100);
 
     const rawWaiting =
-      paxPerMinute * 2.6 * densityFactor * transferMult * headwayFactor * jitter;
+      paxPerMinute * avgWaitMin * densityFactor * transferMult * jitter;
     const prevBacklog = stationBacklog[st.id] ?? 0;
     const arrivingCap = stationArrivingCapacity.get(st.id) ?? 0;
     const boardingRelief = Math.min(
-      (rawWaiting + prevBacklog) * 0.55,
+      (rawWaiting + prevBacklog) * 0.5,
       arrivingCap * 0.45
     );
     const waitingCount = Math.max(
-      4,
+      0,
       Math.round(rawWaiting + prevBacklog - boardingRelief)
     );
 
@@ -729,7 +800,6 @@ export function computeSimulationSnapshot(
 
     // Carryover spillover: when serving lines are near/over capacity (>= 90%), unboarded riders accumulate;
     // when lines have spare capacity (< 85%), backlog drains gradually.
-    const servingLines = stationLinesMap.get(st.id) ?? [];
     const maxLineOcc = servingLines.reduce(
       (max, l) => Math.max(max, lineStats[l.id]?.occupancyPct ?? 0),
       0
@@ -749,8 +819,11 @@ export function computeSimulationSnapshot(
       nextStationBacklog[st.id] = updatedBacklog;
     }
 
+    const isOvercrowdedTerminal =
+      isTerminal && maxLineOcc >= 105 && waitingCount >= 180;
+
     const demandLevel: StationLiveQueue['demandLevel'] =
-      waitingCount >= thresholds.critical
+      waitingCount >= thresholds.critical || isOvercrowdedTerminal
         ? 'critical'
         : waitingCount >= thresholds.high
           ? 'high'
@@ -839,6 +912,7 @@ export function computeSimulationSnapshot(
     lineStats,
     stationQueues,
     nextStationBacklog,
+    nextVehicleStates,
     economy: {
       revenuePerCycleMillions,
       subsidyPerCycleMillions,
