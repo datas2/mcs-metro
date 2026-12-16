@@ -247,6 +247,10 @@ export default function App() {
   const [activeLineId, setActiveLineId] = useState<string | null>(null);
   const [connectFromStationId, setConnectFromStationId] = useState<string | null>(null);
   const [selectedStationId, setSelectedStationId] = useState<string | null>(null);
+  const [selectedSegment, setSelectedSegment] = useState<{
+    lineId: string;
+    segmentId: string;
+  } | null>(null);
   const [simSpeed, setSimSpeed] = useState<number>(1);
 
   // Map tiles (OpenStreetMap Standard as default)
@@ -1576,6 +1580,142 @@ export default function App() {
     [tool, connectFromStationId, stations, connectStations, activeElevation, showToast]
   );
 
+  const handleUpdateSegmentWaypoints = useCallback(
+    (lineId: string, segmentId: string, nextWaypoints: Array<[number, number]>) => {
+      const targetLine = lines.find((l) => l.id === lineId);
+      const targetSeg = targetLine?.segments.find((s) => s.id === segmentId);
+      if (!targetLine || !targetSeg) return;
+
+      const fromSt = stations.find((s) => s.id === targetSeg.fromStationId);
+      const toSt = stations.find((s) => s.id === targetSeg.toStationId);
+      if (!fromSt || !toSt) return;
+
+      pushUndoSnapshot(`Edição de traçado em ${targetLine.code}`);
+      const nextDistKm = Math.max(
+        0.03,
+        polylineDistanceKm(buildSegmentPoints(fromSt, toSt, nextWaypoints))
+      );
+
+      setLines((prev) =>
+        prev.map((l) =>
+          l.id === lineId
+            ? {
+                ...l,
+                segments: l.segments.map((s) =>
+                  s.id === segmentId
+                    ? {
+                        ...s,
+                        distanceKm: nextDistKm,
+                        waypoints: nextWaypoints.length > 0 ? nextWaypoints : undefined,
+                      }
+                    : s
+                ),
+              }
+            : l
+        )
+      );
+    },
+    [lines, stations, pushUndoSnapshot]
+  );
+
+  const handleRerouteSegmentOsm = async (lineId: string, segmentId: string) => {
+    const targetLine = lines.find((l) => l.id === lineId);
+    const targetSeg = targetLine?.segments.find((s) => s.id === segmentId);
+    if (!targetLine || !targetSeg) return;
+    const fromSt = stations.find((s) => s.id === targetSeg.fromStationId);
+    const toSt = stations.find((s) => s.id === targetSeg.toStationId);
+    if (!fromSt || !toSt) return;
+
+    const wps = await fetchStreetRouteWaypoints(fromSt, toSt);
+    if (wps.length === 0) {
+      showToast(
+        lang === 'en'
+          ? 'Could not fetch street route (kept current path).'
+          : 'Não foi possível obter rota pelas ruas (mantido traçado atual).'
+      );
+      return;
+    }
+    handleUpdateSegmentWaypoints(lineId, segmentId, wps);
+    showToast(
+      lang === 'en'
+        ? 'Segment re-routed along OSM streets!'
+        : 'Trecho re-roteado pelas ruas (OSM)!'
+    );
+  };
+
+  const handleMoveStation = useCallback(
+    (stationId: string, lat: number, lng: number) => {
+      const target = stations.find((s) => s.id === stationId);
+      if (!target) return;
+
+      pushUndoSnapshot(`Mover ${target.name}`);
+      const movedStation: Station = {
+        ...target,
+        lat,
+        lng,
+        impact: estimateStationImpact(
+          lat,
+          lng,
+          currentCity,
+          stations.filter((s) => s.id !== stationId),
+          activeElevation,
+          catchmentRadiusMeters,
+          effectivePreviewMode,
+          target.kind ?? 'standard',
+          cities
+        ),
+      };
+
+      const nextStationsMap = new Map(stations.map((s) => [s.id, s]));
+      nextStationsMap.set(stationId, movedStation);
+
+      setStations((prev) =>
+        prev.map((s) => (s.id === stationId ? movedStation : s))
+      );
+
+      setLines((prevLines) =>
+        prevLines.map((line) => {
+          if (!line.stationIds.includes(stationId)) return line;
+          return {
+            ...line,
+            segments: line.segments.map((seg) => {
+              if (seg.fromStationId !== stationId && seg.toStationId !== stationId) {
+                return seg;
+              }
+              const fromSt = nextStationsMap.get(seg.fromStationId);
+              const toSt = nextStationsMap.get(seg.toStationId);
+              if (!fromSt || !toSt) return seg;
+              return {
+                ...seg,
+                distanceKm: Math.max(
+                  0.03,
+                  polylineDistanceKm(buildSegmentPoints(fromSt, toSt, seg.waypoints))
+                ),
+              };
+            }),
+          };
+        })
+      );
+      setSelectedStationId(stationId);
+      showToast(
+        lang === 'en'
+          ? `${target.name} moved!`
+          : `${target.name} reposicionada!`
+      );
+    },
+    [
+      stations,
+      currentCity,
+      activeElevation,
+      catchmentRadiusMeters,
+      effectivePreviewMode,
+      cities,
+      lang,
+      pushUndoSnapshot,
+      showToast,
+    ]
+  );
+
   const handleRenameStation = () => {
     if (!selectedStationId || !renameValue.trim()) return;
     setStations((prev) =>
@@ -2426,6 +2566,7 @@ export default function App() {
         activeEvent={activeEvent}
         mapLayers={mapLayers}
         pendingWaypoints={pendingWaypoints}
+        selectedSegment={selectedSegment}
         highlightedRouteStationIds={
           simulatedRoute?.reachable ? simulatedRoute.stationPathIds : []
         }
@@ -2433,6 +2574,12 @@ export default function App() {
         onMapAddWaypoint={(lat, lng) =>
           setPendingWaypoints((prev) => [...prev, [lat, lng]])
         }
+        onSelectSegment={(lineId, segmentId) => {
+          setSelectedSegment({ lineId, segmentId });
+          setSelectedStationId(null);
+        }}
+        onUpdateSegmentWaypoints={handleUpdateSegmentWaypoints}
+        onMoveStation={handleMoveStation}
         onMapHoverLatLng={setHoverCoords}
         onStationClick={handleStationClick}
         onViewChange={(c, z) => {
@@ -3084,6 +3231,56 @@ export default function App() {
             </div>
           </>
         )}
+
+        {!leftCollapsed && tool === 'select' && selectedSegment && (() => {
+          const selLine = lines.find((l) => l.id === selectedSegment.lineId);
+          const selSeg = selLine?.segments.find((s) => s.id === selectedSegment.segmentId);
+          const fromSt = selSeg ? stations.find((s) => s.id === selSeg.fromStationId) : null;
+          const toSt = selSeg ? stations.find((s) => s.id === selSeg.toStationId) : null;
+          if (!selLine || !selSeg || !fromSt || !toSt) return null;
+          return (
+            <div className="panel-section">
+              <div className="panel-title">
+                {lang === 'en' ? 'Edit Segment Path' : 'Editar Traçado do Trecho'}
+              </div>
+              <div className="station-edit-box">
+                <strong style={{ fontSize: 12 }}>
+                  {selLine.code}: {fromSt.name} → {toSt.name}
+                </strong>
+                <span className="muted" style={{ fontSize: 11 }}>
+                  {selSeg.distanceKm.toFixed(2)} km •{' '}
+                  {(selSeg.waypoints?.length ?? 0)}{' '}
+                  {lang === 'en' ? 'curve point(s)' : 'ponto(s) de curva'}
+                </span>
+                <span className="muted" style={{ fontSize: 11 }}>
+                  {lang === 'en'
+                    ? 'Drag blue points, click + to add, double/right-click to remove.'
+                    : 'Arraste os pontos azuis, clique em + para adicionar ou duplo-clique para remover.'}
+                </span>
+                <div className="edit-actions">
+                  <button
+                    className="btn btn-xs btn-ghost"
+                    onClick={() => handleUpdateSegmentWaypoints(selLine.id, selSeg.id, [])}
+                  >
+                    {lang === 'en' ? 'Straighten' : 'Deixar Reto'}
+                  </button>
+                  <button
+                    className="btn btn-xs btn-primary"
+                    onClick={() => handleRerouteSegmentOsm(selLine.id, selSeg.id)}
+                  >
+                    {lang === 'en' ? 'Re-route OSM' : 'Re-rotear OSM'}
+                  </button>
+                </div>
+                <button
+                  className="btn btn-xs btn-ghost"
+                  onClick={() => setSelectedSegment(null)}
+                >
+                  {lang === 'en' ? 'Done' : 'Concluir'}
+                </button>
+              </div>
+            </div>
+          );
+        })()}
 
         {!leftCollapsed && tool === 'select' && selectedStation && (
           <div className="panel-section">

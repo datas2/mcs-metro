@@ -53,9 +53,17 @@ interface MetroMapProps {
   activeEvent?: CityEvent | null;
   highlightedRouteStationIds?: string[];
   pendingWaypoints?: Array<[number, number]>;
+  selectedSegment?: { lineId: string; segmentId: string } | null;
   mapLayers?: MapVisualLayers;
   onMapClickAddStation: (lat: number, lng: number) => void;
   onMapAddWaypoint?: (lat: number, lng: number) => void;
+  onSelectSegment?: (lineId: string, segmentId: string) => void;
+  onUpdateSegmentWaypoints?: (
+    lineId: string,
+    segmentId: string,
+    waypoints: Array<[number, number]>
+  ) => void;
+  onMoveStation?: (stationId: string, lat: number, lng: number) => void;
   onMapHoverLatLng?: (coords: { lat: number; lng: number } | null) => void;
   onStationClick: (stationId: string) => void;
   onViewChange?: (center: [number, number], zoom: number) => void;
@@ -88,6 +96,7 @@ export function MetroMap({
   activeEvent = null,
   highlightedRouteStationIds = [],
   pendingWaypoints = [],
+  selectedSegment = null,
   mapLayers = {
     showDemandHeatmap: false,
     showCriticalAlerts: true,
@@ -95,6 +104,9 @@ export function MetroMap({
   },
   onMapClickAddStation,
   onMapAddWaypoint,
+  onSelectSegment,
+  onUpdateSegmentWaypoints,
+  onMoveStation,
   onMapHoverLatLng,
   onStationClick,
   onViewChange,
@@ -144,6 +156,9 @@ export function MetroMap({
     mapLayers,
     onMapClickAddStation,
     onMapAddWaypoint,
+    onSelectSegment,
+    onUpdateSegmentWaypoints,
+    onMoveStation,
     onMapHoverLatLng,
     onStationClick,
     onViewChange,
@@ -168,6 +183,9 @@ export function MetroMap({
     mapLayers,
     onMapClickAddStation,
     onMapAddWaypoint,
+    onSelectSegment,
+    onUpdateSegmentWaypoints,
+    onMoveStation,
     onMapHoverLatLng,
     onStationClick,
     onViewChange,
@@ -451,6 +469,8 @@ export function MetroMap({
           [toLat, toLng],
         ];
 
+        let interactiveLine: L.Polyline | null = null;
+
         // Visual differentiation by elevation
         if (seg.elevation === 'elevated') {
           // Viaduct shadow/structure underneath
@@ -479,6 +499,7 @@ export function MetroMap({
             `<strong>${line.code} — ${line.name}</strong><br/>${from.name} ${arrowSym} ${to.name}<br/>Elevado • ${seg.distanceKm.toFixed(2)} km`,
             { sticky: true }
           );
+          interactiveLine = topLine;
         } else if (seg.elevation === 'underground') {
           // Tunnel casing + dashed colored line
           L.polyline(latlngs, {
@@ -500,6 +521,7 @@ export function MetroMap({
             `<strong>${line.code} — ${line.name}</strong><br/>${from.name} ⇄ ${to.name}<br/>Subterrâneo • ${seg.distanceKm.toFixed(2)} km`,
             { sticky: true }
           );
+          interactiveLine = tunnelLine;
         } else if (seg.elevation === 'aerial') {
           // Cable car: taut cable + periodic dashed highlight
           L.polyline(latlngs, {
@@ -521,6 +543,7 @@ export function MetroMap({
             `<strong>${line.code} — ${line.name}</strong><br/>${from.name} ⇄ ${to.name}<br/>Cabo Aéreo (Teleférico) • ${seg.distanceKm.toFixed(2)} km`,
             { sticky: true }
           );
+          interactiveLine = cableLine;
         } else if (seg.elevation === 'waterway') {
           // Waterway / Ferry: deep aqua wake + dashed maritime route
           L.polyline(latlngs, {
@@ -542,6 +565,7 @@ export function MetroMap({
             `<strong>${line.code} — ${line.name}</strong><br/>${from.name} ⇄ ${to.name}<br/>Hidrovia (Balsa/Barca) • ${seg.distanceKm.toFixed(2)} km`,
             { sticky: true }
           );
+          interactiveLine = ferryLine;
         } else {
           // Street level
           L.polyline(latlngs, {
@@ -562,6 +586,16 @@ export function MetroMap({
             `<strong>${line.code} — ${line.name}</strong><br/>${from.name} ${arrowSym} ${to.name}<br/>Nível da Rua${isBus ? ' (Sentido Único)' : ''} • ${seg.distanceKm.toFixed(2)} km`,
             { sticky: true }
           );
+          interactiveLine = streetLine;
+        }
+
+        if (interactiveLine) {
+          interactiveLine.on('click', (e: L.LeafletMouseEvent) => {
+            if (propsRef.current.tool === 'select' && propsRef.current.onSelectSegment) {
+              L.DomEvent.stopPropagation(e);
+              propsRef.current.onSelectSegment(line.id, seg.id);
+            }
+          });
         }
       }
     }
@@ -616,8 +650,16 @@ export function MetroMap({
           iconSize: [24, 24],
           iconAnchor: [12, 12],
         }),
+        draggable: tool === 'select',
         zIndexOffset: isOrigin || isSelected ? 600 : 300,
       });
+
+      if (tool === 'select') {
+        marker.on('dragend', () => {
+          const pos = marker.getLatLng();
+          propsRef.current.onMoveStation?.(station.id, pos.lat, pos.lng);
+        });
+      }
 
       const kindLabel = STATION_KIND_SPECS[station.kind ?? 'standard'].label;
       marker.bindTooltip(
@@ -721,11 +763,105 @@ export function MetroMap({
         }
       }
     }
+    // Interactive segment curve editing handles in Select/Edit mode
+    if (tool === 'select' && selectedSegment) {
+      const selLine = lines.find((l) => l.id === selectedSegment.lineId);
+      const selSeg = selLine?.segments.find((s) => s.id === selectedSegment.segmentId);
+      const fromSt = selSeg ? stationsById.get(selSeg.fromStationId) : undefined;
+      const toSt = selSeg ? stationsById.get(selSeg.toStationId) : undefined;
+      if (selLine && selSeg && fromSt && toSt) {
+        const wps: Array<[number, number]> = selSeg.waypoints ? [...selSeg.waypoints] : [];
+        const fullPts: Array<[number, number]> = [
+          [fromSt.lat, fromSt.lng],
+          ...wps,
+          [toSt.lat, toSt.lng],
+        ];
+
+        const highlightLine = L.polyline(fullPts, {
+          color: '#38bdf8',
+          weight: 10,
+          opacity: 0.4,
+          lineCap: 'round',
+        }).addTo(previewLayer);
+
+        // Draggable handles on existing waypoints (dblclick or right-click removes)
+        wps.forEach((wp, idx) => {
+          const handleIcon = L.divIcon({
+            className: 'waypoint-handle-icon',
+            html: '<div class="waypoint-handle"></div>',
+            iconSize: [16, 16],
+            iconAnchor: [8, 8],
+          });
+          const m = L.marker(wp, {
+            icon: handleIcon,
+            draggable: true,
+            zIndexOffset: 950,
+          }).addTo(previewLayer);
+
+          m.bindTooltip('Arraste para mover • Duplo clique / direito remove', {
+            direction: 'top',
+            offset: [0, -8],
+          });
+
+          m.on('drag', () => {
+            const pos = m.getLatLng();
+            const livePts: Array<[number, number]> = [
+              [fromSt.lat, fromSt.lng],
+              ...wps.map((p, i) => (i === idx ? ([pos.lat, pos.lng] as [number, number]) : p)),
+              [toSt.lat, toSt.lng],
+            ];
+            highlightLine.setLatLngs(livePts);
+          });
+
+          m.on('dragend', () => {
+            const pos = m.getLatLng();
+            const nextWps = [...wps];
+            nextWps[idx] = [pos.lat, pos.lng];
+            propsRef.current.onUpdateSegmentWaypoints?.(selLine.id, selSeg.id, nextWps);
+          });
+
+          const removeWp = (ev: L.LeafletMouseEvent) => {
+            L.DomEvent.stopPropagation(ev);
+            const nextWps = wps.filter((_, i) => i !== idx);
+            propsRef.current.onUpdateSegmentWaypoints?.(selLine.id, selSeg.id, nextWps);
+          };
+          m.on('dblclick', removeWp);
+          m.on('contextmenu', removeWp);
+        });
+
+        // "+" midpoint handles to insert new curve points
+        for (let i = 0; i < fullPts.length - 1; i++) {
+          const midLat = (fullPts[i][0] + fullPts[i + 1][0]) / 2;
+          const midLng = (fullPts[i][1] + fullPts[i + 1][1]) / 2;
+          const addIcon = L.divIcon({
+            className: 'waypoint-handle-icon',
+            html: '<div class="waypoint-add-handle">+</div>',
+            iconSize: [16, 16],
+            iconAnchor: [8, 8],
+          });
+          const addMarker = L.marker([midLat, midLng], {
+            icon: addIcon,
+            zIndexOffset: 920,
+          }).addTo(previewLayer);
+          addMarker.bindTooltip('Clique para adicionar ponto de curva', {
+            direction: 'top',
+            offset: [0, -8],
+          });
+          addMarker.on('click', (ev: L.LeafletMouseEvent) => {
+            L.DomEvent.stopPropagation(ev);
+            const nextWps = [...wps];
+            nextWps.splice(i, 0, [midLat, midLng]);
+            propsRef.current.onUpdateSegmentWaypoints?.(selLine.id, selSeg.id, nextWps);
+          });
+        }
+      }
+    }
   }, [
     stations,
     lines,
     connectFromStationId,
     selectedStationId,
+    selectedSegment,
     tool,
     activeElevation,
     highlightedRouteStationIds,
