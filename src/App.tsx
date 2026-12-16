@@ -19,6 +19,7 @@ import {
   Pause,
   Play,
   Plus,
+  RotateCcw,
   Route,
   Sparkles,
   TrainFront,
@@ -282,6 +283,7 @@ export default function App() {
   const [lang, setLang] = useState<Language>(() => detectInitialLanguage());
   const [resumeCandidate, setResumeCandidate] = useState<AutosaveRecord | null>(null);
   const [showSaveDownloadPrompt, setShowSaveDownloadPrompt] = useState<boolean>(false);
+  const [showResetConfirm, setShowResetConfirm] = useState<boolean>(false);
   const [followStreets, setFollowStreets] = useState<boolean>(true);
   const [pendingWaypoints, setPendingWaypoints] = useState<Array<[number, number]>>([]);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => isSoundEnabled());
@@ -666,6 +668,25 @@ export default function App() {
     }
   }, [selectedStation]);
 
+  const totalNetworkBuildCostMillions = useMemo(
+    () =>
+      Number(
+        (
+          stations.reduce((acc, s) => acc + (s.buildCostMillions ?? 18), 0) +
+          lines.reduce(
+            (acc, l) =>
+              acc +
+              (l.segments.length > 0
+                ? LINE_MODE_SPECS[l.mode].implementationCostMillions
+                : 0) +
+              l.segments.reduce((sAcc, seg) => sAcc + seg.costMillions, 0),
+            0
+          )
+        ).toFixed(1)
+      ),
+    [stations, lines]
+  );
+
   const totalKm = useMemo(
     () =>
       lines.reduce(
@@ -997,6 +1018,31 @@ export default function App() {
     setTool('station');
     setShowCityHub(false);
     showToast(`Novo mapa iniciado em ${city.name} (${city.state})!`);
+  };
+
+  const handleResetMatch = () => {
+    setStations([]);
+    setLines([]);
+    setBudgetMillions(currentCity.initialBudgetMillions);
+    setLoans([]);
+    setCashflowHistory([]);
+    setActiveEvent(null);
+    setUndoStack([]);
+    setRedoStack([]);
+    setSelectedStationId(null);
+    setSelectedSegment(null);
+    setConnectFromStationId(null);
+    setPendingWaypoints([]);
+    setActiveLineId(null);
+    lastMonthIndexRef.current = null;
+    setJumpToYearMinutes({ value: INITIAL_YEAR_MINUTES, key: Date.now() });
+    clearAutosaveFromDb();
+    setShowResetConfirm(false);
+    showToast(
+      lang === 'en'
+        ? `Match reset in ${currentCity.name}!`
+        : `Partida reiniciada em ${currentCity.name}!`
+    );
   };
 
   const handleFocusPole = (pole: CityPole) => {
@@ -2671,8 +2717,12 @@ export default function App() {
           >
             <Wallet size={14} className="finance-pill-icon" />
             <div className="finance-pill-values">
-              <span className={`stat-val ${budgetMillions < 0 ? 'amber' : 'accent'}`}>
-                {formatCurrencyMillions(budgetMillions)}
+              <span
+                className={`stat-val ${budgetMode === 'creative' ? 'accent' : budgetMillions < 0 ? 'amber' : 'accent'}`}
+              >
+                {budgetMode === 'creative'
+                  ? formatCurrencyMillions(totalNetworkBuildCostMillions)
+                  : formatCurrencyMillions(budgetMillions)}
               </span>
               {liveStats && liveStats.economy.totalDailyRiders > 0 ? (
                 <span
@@ -2681,14 +2731,14 @@ export default function App() {
                   {liveStats.economy.netPerCycleMillions >= 0 ? '+' : ''}
                   {formatCurrencyMillions(liveStats.economy.netPerCycleMillions)}/
                   {lang === 'en' ? 'cycle' : 'ciclo'}
-                  {budgetMode === 'creative' ? ' • ∞' : ''}
+                  {budgetMode === 'creative' ? ' • Malha ∞' : ''}
                 </span>
               ) : (
                 <span className="finance-sub">
                   {budgetMode === 'creative'
                     ? lang === 'en'
-                      ? 'Creative (∞)'
-                      : 'Criativo (∞)'
+                      ? 'Network Cost (∞)'
+                      : 'Custo Malha (∞)'
                     : t(lang, 'finance')}
                 </span>
               )}
@@ -2733,6 +2783,13 @@ export default function App() {
                 {spd}x
               </button>
             ))}
+            <button
+              className="speed-btn"
+              onClick={() => setShowResetConfirm(true)}
+              title={lang === 'en' ? 'Reset match' : 'Resetar partida'}
+            >
+              <RotateCcw size={13} />
+            </button>
           </div>
 
           <button
@@ -3505,6 +3562,27 @@ export default function App() {
                                   ? ' • ⚓ Porto'
                                   : ''}
                             </div>
+                            {(() => {
+                              const lineNet = Number(
+                                (
+                                  lStat.revenuePerCycleMillions -
+                                  lStat.operatingCostPerCycleMillions
+                                ).toFixed(4)
+                              );
+                              return (
+                                <div className="telemetry-sub" style={{ marginTop: 2 }}>
+                                  {lang === 'en' ? 'Op. cost:' : 'Custo op:'}{' '}
+                                  <span className="amber">
+                                    -{formatCurrencyMillions(lStat.operatingCostPerCycleMillions)}
+                                  </span>{' '}
+                                  • {lineNet >= 0 ? (lang === 'en' ? 'Profit:' : 'Lucro:') : (lang === 'en' ? 'Loss:' : 'Prejuízo:')}{' '}
+                                  <strong className={lineNet >= 0 ? 'accent' : 'amber'}>
+                                    {lineNet >= 0 ? '+' : ''}
+                                    {formatCurrencyMillions(lineNet)}/{lang === 'en' ? 'cycle' : 'ciclo'}
+                                  </strong>
+                                </div>
+                              );
+                            })()}
                           </div>
                         );
                       })()}
@@ -4445,6 +4523,44 @@ export default function App() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {showResetConfirm && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setShowResetConfirm(false)}
+        >
+          <div className="modal-card modal-sm" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>
+                <RotateCcw size={16} className="inline-icon" />{' '}
+                {lang === 'en' ? 'Reset current match?' : 'Resetar partida atual?'}
+              </h2>
+              <button
+                className="btn-icon-only"
+                onClick={() => setShowResetConfirm(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <p className="muted">
+              {lang === 'en'
+                ? `This will clear all stations, lines, loans, and reset ${currentCity.name}'s budget to ${formatCurrencyMillions(currentCity.initialBudgetMillions)}.`
+                : `Isso removerá todas as estações, linhas, empréstimos e restaurará o orçamento inicial de ${currentCity.name} (${formatCurrencyMillions(currentCity.initialBudgetMillions)}).`}
+            </p>
+            <div className="modal-footer">
+              <button
+                className="btn btn-ghost"
+                onClick={() => setShowResetConfirm(false)}
+              >
+                {lang === 'en' ? 'Cancel' : 'Cancelar'}
+              </button>
+              <button className="btn btn-danger" onClick={handleResetMatch}>
+                <RotateCcw size={14} /> {lang === 'en' ? 'Reset Match' : 'Resetar Partida'}
+              </button>
+            </div>
           </div>
         </div>
       )}

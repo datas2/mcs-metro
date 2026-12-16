@@ -196,9 +196,27 @@ export default function FinanceHubModal({
 
             <div className="finance-kpis">
               <div className="dossier-stat-box">
-                <span className="stat-label">{isEn ? 'Current Budget' : 'Orçamento Atual'}</span>
-                <strong className={budgetMillions < 0 ? 'amber' : 'accent'}>
-                  {formatCurrencyMillions(budgetMillions)}
+                <span className="stat-label">
+                  {budgetMode === 'creative'
+                    ? isEn
+                      ? 'Network Build Cost'
+                      : 'Custo da Malha'
+                    : isEn
+                      ? 'Current Budget'
+                      : 'Orçamento Atual'}
+                </span>
+                <strong
+                  className={
+                    budgetMode === 'creative'
+                      ? 'accent'
+                      : budgetMillions < 0
+                        ? 'amber'
+                        : 'accent'
+                  }
+                >
+                  {budgetMode === 'creative'
+                    ? formatCurrencyMillions(performanceData.totalInvestedMillions)
+                    : formatCurrencyMillions(budgetMillions)}
                 </strong>
               </div>
               <div className="dossier-stat-box">
