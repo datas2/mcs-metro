@@ -57,6 +57,8 @@ export interface LineLiveStats {
   isOperating: boolean;
   effectiveTrainsPerDirection: number;
   isExpress: boolean;
+  revenuePerCycleMillions: number;
+  operatingCostPerCycleMillions: number;
 }
 
 export interface StationLiveQueue {
@@ -232,6 +234,8 @@ export function computeSimulationSnapshot(
         isOperating: false,
         effectiveTrainsPerDirection: line.trainsPerDirection,
         isExpress: Boolean(line.isExpress),
+        revenuePerCycleMillions: 0,
+        operatingCostPerCycleMillions: 0,
       };
       continue;
     }
@@ -547,6 +551,8 @@ export function computeSimulationSnapshot(
       isOperating,
       effectiveTrainsPerDirection,
       isExpress,
+      revenuePerCycleMillions: Number(lineRevenue.toFixed(2)),
+      operatingCostPerCycleMillions: Number(lineOpCost.toFixed(2)),
     };
 
     if (!isOperating) continue;

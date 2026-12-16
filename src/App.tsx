@@ -14,7 +14,6 @@ import {
   FolderOpen,
   Globe,
   HelpCircle,
-  Landmark,
   Layers,
   Leaf,
   MapPin,
@@ -37,11 +36,13 @@ import {
 } from 'lucide-react';
 import type { CityHubTab } from './components/modals/CityHubModal';
 import type { FileHubTab } from './components/modals/FileHubModal';
+import type { FinanceHubTab } from './components/modals/FinanceHubModal';
 import type { NetworkHubTab } from './components/modals/NetworkHubModal';
 
 const CityHubModal = lazy(() => import('./components/modals/CityHubModal'));
 const NetworkHubModal = lazy(() => import('./components/modals/NetworkHubModal'));
 const FileHubModal = lazy(() => import('./components/modals/FileHubModal'));
+const FinanceHubModal = lazy(() => import('./components/modals/FinanceHubModal'));
 const TutorialModal = lazy(() => import('./components/modals/TutorialModal'));
 import {
   BUS_VEHICLE_SPECS,
@@ -267,6 +268,7 @@ export default function App() {
   const [showFileHub, setShowFileHub] = useState<boolean>(false);
   const [fileTab, setFileTab] = useState<FileHubTab>('saves');
   const [showFinanceModal, setShowFinanceModal] = useState<boolean>(false);
+  const [financeTab, setFinanceTab] = useState<FinanceHubTab>('overview');
   const [showTimeModal, setShowTimeModal] = useState<boolean>(false);
   const [timeTab, setTimeTab] = useState<'charts' | 'schedules'>('charts');
   const [operatingSchedules, setOperatingSchedules] = useState<
@@ -1440,21 +1442,118 @@ export default function App() {
   };
 
   const handleDeleteStation = (stationId: string) => {
-    const usedInLine = lines.some((l) => l.stationIds.includes(stationId));
-    if (usedInLine) {
-      showToast('Remova os trechos ligados a esta estação antes de excluí-la.');
-      return;
-    }
     const st = stations.find((s) => s.id === stationId);
-    pushUndoSnapshot(`Exclusão de ${st?.name ?? 'estação'}`);
+    if (!st) return;
+
+    pushUndoSnapshot(`Exclusão de ${st.name}`);
+
+    const stationsMap = new Map(stations.map((s) => [s.id, s]));
+    let bridgedCount = 0;
+
+    setLines((prevLines) =>
+      prevLines.map((line) => {
+        if (!line.stationIds.includes(stationId)) return line;
+
+        const wasCircular =
+          line.stationIds.length >= 3 &&
+          line.stationIds[0] === line.stationIds[line.stationIds.length - 1];
+
+        let nextStationIds = line.stationIds.filter((id) => id !== stationId);
+        // Deduplicate consecutive identical IDs if any
+        nextStationIds = nextStationIds.filter(
+          (id, idx) => idx === 0 || id !== nextStationIds[idx - 1]
+        );
+
+        if (wasCircular && nextStationIds.length >= 3) {
+          if (nextStationIds[0] !== nextStationIds[nextStationIds.length - 1]) {
+            nextStationIds.push(nextStationIds[0]);
+          }
+        }
+
+        if (nextStationIds.length < 2) {
+          return {
+            ...line,
+            stationIds: [],
+            segments: [],
+            expressStationIds: (line.expressStationIds ?? []).filter(
+              (id) => id !== stationId
+            ),
+          };
+        }
+
+        const fallbackElev =
+          line.segments.find(
+            (s) => s.fromStationId === stationId || s.toStationId === stationId
+          )?.elevation ?? LINE_MODE_SPECS[line.mode].allowedElevations[0];
+
+        const nextSegments: LineSegment[] = [];
+        for (let i = 0; i < nextStationIds.length - 1; i++) {
+          const u = nextStationIds[i];
+          const v = nextStationIds[i + 1];
+          const existing = line.segments.find(
+            (seg) =>
+              (seg.fromStationId === u && seg.toStationId === v) ||
+              (!line.isUnidirectional &&
+                line.mode !== 'bus' &&
+                seg.fromStationId === v &&
+                seg.toStationId === u)
+          );
+          if (existing) {
+            nextSegments.push(existing);
+          } else {
+            const fromSt = stationsMap.get(u);
+            const toSt = stationsMap.get(v);
+            if (fromSt && toSt) {
+              const distKm = Math.max(0.05, haversineDistanceKm(fromSt, toSt));
+              nextSegments.push({
+                id: createId('seg'),
+                fromStationId: u,
+                toStationId: v,
+                elevation: fallbackElev,
+                distanceKm: distKm,
+                costMillions: calculateSegmentCostMillions(
+                  distKm,
+                  fallbackElev,
+                  line.mode,
+                  getSegmentPoiCostFactor(fromSt, toSt, fallbackElev),
+                  line.intercityTier
+                ),
+              });
+              bridgedCount += 1;
+            }
+          }
+        }
+
+        return {
+          ...line,
+          stationIds: nextStationIds,
+          segments: nextSegments,
+          expressStationIds: (line.expressStationIds ?? []).filter(
+            (id) => id !== stationId
+          ),
+        };
+      })
+    );
+
     setStations((prev) => prev.filter((s) => s.id !== stationId));
     if (selectedStationId === stationId) setSelectedStationId(null);
     if (connectFromStationId === stationId) setConnectFromStationId(null);
+
     const refund = getStationRefundMillions(
-      st?.kind ?? 'standard',
-      st?.buildCostMillions
+      st.kind ?? 'standard',
+      st.buildCostMillions
     );
     setBudgetMillions((prev) => Number((prev + refund).toFixed(1)));
+    playUndoSound(soundEnabled);
+    showToast(
+      bridgedCount > 0
+        ? lang === 'en'
+          ? `${st.name} removed — adjacent stops reconnected automatically.`
+          : `${st.name} removida — estações vizinhas reconectadas automaticamente.`
+        : lang === 'en'
+          ? `${st.name} removed (+${formatCurrencyMillions(refund)}).`
+          : `${st.name} removida (+${formatCurrencyMillions(refund)}).`
+    );
   };
 
   const handleCreateLine = (e: React.FormEvent) => {
@@ -3738,429 +3837,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Modal: Finance & Tariff Center */}
-      {showFinanceModal && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setShowFinanceModal(false)}
-        >
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <div>
-                <h2>
-                  <Wallet size={16} className="inline-icon" /> Central Financeira &amp;
-                  Tarifas
-                </h2>
-                <span className="muted">
-                  Gerencie tarifas, integrações gratuitas e acompanhe o fluxo de caixa da
-                  rede.
-                </span>
-              </div>
-              <button
-                className="btn-icon-only"
-                onClick={() => setShowFinanceModal(false)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="finance-kpis">
-              <div className="dossier-stat-box">
-                <span className="stat-label">Orçamento Atual</span>
-                <strong className="accent">
-                  {formatCurrencyMillions(budgetMillions)}
-                </strong>
-              </div>
-              <div className="dossier-stat-box">
-                <span className="stat-label">Receita / Ciclo</span>
-                <strong className="accent">
-                  +R${' '}
-                  {(liveStats?.economy.revenuePerCycleMillions ?? 0)
-                    .toFixed(2)
-                    .replace('.', ',')}{' '}
-                  mi
-                </strong>
-              </div>
-              <div className="dossier-stat-box">
-                <span className="stat-label">Subsídio Municipal</span>
-                <strong className="accent">
-                  +R${' '}
-                  {(liveStats?.economy.subsidyPerCycleMillions ?? 0)
-                    .toFixed(2)
-                    .replace('.', ',')}{' '}
-                  mi
-                </strong>
-              </div>
-              <div className="dossier-stat-box">
-                <span className="stat-label">Custo Frota / Ciclo</span>
-                <strong className="amber">
-                  -R${' '}
-                  {(liveStats?.economy.operatingCostPerCycleMillions ?? 0)
-                    .toFixed(2)
-                    .replace('.', ',')}{' '}
-                  mi
-                </strong>
-              </div>
-              <div className="dossier-stat-box">
-                <span className="stat-label">Manutenção Frota</span>
-                <strong className="amber">
-                  -R${' '}
-                  {(liveStats?.economy.maintenancePerCycleMillions ?? 0)
-                    .toFixed(2)
-                    .replace('.', ',')}{' '}
-                  mi
-                </strong>
-              </div>
-              <div className="dossier-stat-box">
-                <span className="stat-label">Saldo Líquido / Ciclo</span>
-                <strong
-                  className={
-                    (liveStats?.economy.netPerCycleMillions ?? 0) >= 0
-                      ? 'accent'
-                      : 'amber'
-                  }
-                >
-                  {(liveStats?.economy.netPerCycleMillions ?? 0) >= 0 ? '+' : ''}
-                  R${' '}
-                  {(liveStats?.economy.netPerCycleMillions ?? 0)
-                    .toFixed(2)
-                    .replace('.', ',')}{' '}
-                  mi
-                </strong>
-              </div>
-            </div>
-
-            {liveStats && liveStats.economy.totalDailyRiders > 0 && (
-              <div className="finance-mode-breakdown">
-                {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((m) => {
-                  const netMode =
-                    liveStats.economy.revenueByModeMillions[m] -
-                    liveStats.economy.operatingCostByModeMillions[m];
-                  return (
-                    <div key={m} className="finance-mode-chip">
-                      <span>{getModeLabel(lang, m)}</span>
-                      <strong className={netMode >= 0 ? 'accent' : 'amber'}>
-                        {netMode >= 0 ? '+' : ''}R${' '}
-                        {netMode.toFixed(2).replace('.', ',')} mi
-                      </strong>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {cashflowHistory.length > 0 && (
-              <div className="finance-section">
-                <div className="panel-title">
-                  {lang === 'en'
-                    ? 'Recent Cashflow Cycles'
-                    : 'Últimos Ciclos (Extrato)'}
-                </div>
-                <div className="express-stop-grid">
-                  {cashflowHistory.map((item) => (
-                    <span
-                      key={item.id}
-                      className={`express-stop-chip ${item.netMillions >= 0 ? 'is-express' : ''}`}
-                      title={`+${item.revenueMillions} mi / -${item.costMillions} mi`}
-                    >
-                      {item.timeLabel}: {item.netMillions >= 0 ? '+' : ''}
-                      R$ {item.netMillions.toFixed(2).replace('.', ',')} mi
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="finance-section">
-              <div className="panel-title">Modelo Tarifário</div>
-              <div className="mode-toggle">
-                <button
-                  type="button"
-                  className={`mode-btn ${tariffConfig.pricingMode === 'unified' ? 'active' : ''}`}
-                  onClick={() =>
-                    setTariffConfig((prev) => ({ ...prev, pricingMode: 'unified' }))
-                  }
-                >
-                  Tarifa Única (Todos os Modais)
-                </button>
-                <button
-                  type="button"
-                  className={`mode-btn ${tariffConfig.pricingMode === 'per_mode' ? 'active' : ''}`}
-                  onClick={() =>
-                    setTariffConfig((prev) => ({ ...prev, pricingMode: 'per_mode' }))
-                  }
-                >
-                  Tarifa Diferente por Modal
-                </button>
-              </div>
-
-              {tariffConfig.pricingMode === 'unified' ? (
-                <div className="fare-control-row">
-                  <label className="form-label flex-1">
-                    Valor da Tarifa Única: R${' '}
-                    {tariffConfig.unifiedFareBrl.toFixed(2).replace('.', ',')}
-                    <input
-                      type="range"
-                      min={2}
-                      max={12}
-                      step={0.25}
-                      value={tariffConfig.unifiedFareBrl}
-                      onChange={(e) =>
-                        setTariffConfig((prev) => ({
-                          ...prev,
-                          unifiedFareBrl: Number(e.target.value),
-                        }))
-                      }
-                    />
-                  </label>
-                </div>
-              ) : (
-                <div className="fare-grid">
-                  {(Object.keys(LINE_MODE_SPECS) as LineMode[])
-                    .filter((m) => m !== 'intercity')
-                    .map((modeKey) => (
-                      <label key={modeKey} className="form-label">
-                        {LINE_MODE_SPECS[modeKey].shortLabel} (R$)
-                        <input
-                          type="number"
-                          className="text-input"
-                          min={1}
-                          max={20}
-                          step={0.1}
-                          value={tariffConfig.faresByModeBrl[modeKey]}
-                          onChange={(e) => {
-                            const val = Math.max(1, Number(e.target.value) || 1);
-                            setTariffConfig((prev) => ({
-                              ...prev,
-                              faresByModeBrl: {
-                                ...prev.faresByModeBrl,
-                                [modeKey]: val,
-                              },
-                            }));
-                          }}
-                        />
-                      </label>
-                    ))}
-                </div>
-              )}
-            </div>
-
-            <div className="finance-section">
-              <div className="panel-header-row">
-                <span className="panel-title">
-                  Tarifas Intermunicipais (Base + R$/km)
-                </span>
-                <label className="toggle-inline">
-                  <input
-                    type="checkbox"
-                    checked={tariffConfig.intercityUrbanIntegration}
-                    onChange={(e) =>
-                      setTariffConfig((prev) => ({
-                        ...prev,
-                        intercityUrbanIntegration: e.target.checked,
-                      }))
-                    }
-                  />
-                  <span>Integrar com rede urbana nos Terminais</span>
-                </label>
-              </div>
-              <div className="intercity-fare-grid">
-                {(Object.keys(INTERCITY_TIER_SPECS) as IntercitySpeedTier[]).map(
-                  (tierKey) => {
-                    const spec = INTERCITY_TIER_SPECS[tierKey];
-                    const rule = tariffConfig.intercityFares[tierKey];
-                    return (
-                      <div key={tierKey} className="intercity-fare-card">
-                        <strong>{spec.label}</strong>
-                        <div className="form-row">
-                          <label className="form-label flex-1">
-                            Base (R$)
-                            <input
-                              type="number"
-                              className="text-input"
-                              min={5}
-                              max={200}
-                              step={1}
-                              value={rule.baseBrl}
-                              onChange={(e) => {
-                                const val = Math.max(1, Number(e.target.value) || 1);
-                                setTariffConfig((prev) => ({
-                                  ...prev,
-                                  intercityFares: {
-                                    ...prev.intercityFares,
-                                    [tierKey]: { ...rule, baseBrl: val },
-                                  },
-                                }));
-                              }}
-                            />
-                          </label>
-                          <label className="form-label flex-1">
-                            Por km (R$)
-                            <input
-                              type="number"
-                              className="text-input"
-                              min={0.1}
-                              max={5}
-                              step={0.05}
-                              value={rule.perKmBrl}
-                              onChange={(e) => {
-                                const val = Math.max(0.05, Number(e.target.value) || 0.1);
-                                setTariffConfig((prev) => ({
-                                  ...prev,
-                                  intercityFares: {
-                                    ...prev.intercityFares,
-                                    [tierKey]: { ...rule, perKmBrl: val },
-                                  },
-                                }));
-                              }}
-                            />
-                          </label>
-                        </div>
-                      </div>
-                    );
-                  }
-                )}
-              </div>
-            </div>
-
-            <div className="finance-section">
-              <div className="panel-header-row">
-                <span className="panel-title">Regras de Integração</span>
-                <label className="toggle-inline">
-                  <input
-                    type="checkbox"
-                    checked={tariffConfig.integrationEnabled}
-                    onChange={(e) =>
-                      setTariffConfig((prev) => ({
-                        ...prev,
-                        integrationEnabled: e.target.checked,
-                      }))
-                    }
-                  />
-                  <span>Aceitar integrações gratuitas</span>
-                </label>
-              </div>
-
-              {tariffConfig.integrationEnabled ? (
-                <div className="integration-rules-grid">
-                  <label className="form-label">
-                    Tempo de integração gratuita
-                    <select
-                      className="text-input"
-                      value={tariffConfig.integrationWindowMinutes}
-                      onChange={(e) =>
-                        setTariffConfig((prev) => ({
-                          ...prev,
-                          integrationWindowMinutes: Number(e.target.value),
-                        }))
-                      }
-                    >
-                      <option value={60}>60 minutos (1h)</option>
-                      <option value={90}>90 minutos (1h30)</option>
-                      <option value={120}>120 minutos (2h)</option>
-                      <option value={180}>180 minutos (3h)</option>
-                    </select>
-                  </label>
-
-                  <label className="form-label">
-                    Número de integrações por viagem
-                    <select
-                      className="text-input"
-                      value={tariffConfig.maxFreeIntegrations}
-                      onChange={(e) =>
-                        setTariffConfig((prev) => ({
-                          ...prev,
-                          maxFreeIntegrations: Number(e.target.value),
-                        }))
-                      }
-                    >
-                      <option value={1}>Até 1 integração gratuita</option>
-                      <option value={2}>Até 2 integrações gratuitas</option>
-                      <option value={3}>Até 3 integrações gratuitas</option>
-                      <option value={0}>Ilimitadas dentro do tempo</option>
-                    </select>
-                  </label>
-                </div>
-              ) : (
-                <p className="muted">
-                  Integração desativada: passageiros pagam nova tarifa a cada troca de
-                  linha (maior receita unitária, menor demanda multimodal).
-                </p>
-              )}
-            </div>
-
-            <div className="finance-section">
-              <div className="panel-header-row">
-                <span className="panel-title">
-                  <Landmark size={13} className="inline-icon" /> Empréstimos &amp; Renovação de Frota
-                </span>
-                <button className="btn btn-xs btn-ghost" onClick={handleRenewFleet}>
-                  Renovar Frota (R$ {(lines.filter((l) => l.segments.length > 0).length * 4.5).toFixed(1)} mi)
-                </button>
-              </div>
-              <div className="loan-grid">
-                <div className="loan-card">
-                  <strong>Linha de Crédito Básica</strong>
-                  <span className="muted">R$ 100 mi • Juros 6%</span>
-                  <button
-                    className="btn btn-xs btn-primary"
-                    onClick={() => handleTakeLoan(100, 6, 'Crédito Básico')}
-                  >
-                    Solicitar R$ 100 mi
-                  </button>
-                </div>
-                <div className="loan-card">
-                  <strong>Fundo Metroviário</strong>
-                  <span className="muted">R$ 300 mi • Juros 8%</span>
-                  <button
-                    className="btn btn-xs btn-primary"
-                    onClick={() => handleTakeLoan(300, 8, 'Fundo Metroviário')}
-                  >
-                    Solicitar R$ 300 mi
-                  </button>
-                </div>
-                <div className="loan-card">
-                  <strong>PAC Mobilidade</strong>
-                  <span className="muted">R$ 600 mi • Juros 10%</span>
-                  <button
-                    className="btn btn-xs btn-primary"
-                    onClick={() => handleTakeLoan(600, 10, 'PAC Mobilidade')}
-                  >
-                    Solicitar R$ 600 mi
-                  </button>
-                </div>
-              </div>
-              {loans.length > 0 && (
-                <div className="express-stop-grid" style={{ marginTop: 8 }}>
-                  {loans.map((loan) => (
-                    <button
-                      key={loan.id}
-                      className="btn btn-xs btn-ghost"
-                      onClick={() => handleRepayLoan(loan.id)}
-                      title="Clique para quitar o saldo devedor"
-                    >
-                      {loan.label}: resta R$ {loan.remainingMillions.toFixed(1)} mi (Quitar)
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="modal-footer">
-              <button
-                className="btn btn-primary"
-                onClick={() => {
-                  setShowFinanceModal(false);
-                  showToast('Política tarifária atualizada!');
-                }}
-              >
-                Aplicar Regras Financeiras
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Modal: New Transit Line */}
       {showNewLineModal && (
         <div className="modal-backdrop" onClick={() => setShowNewLineModal(false)}>
@@ -4389,63 +4065,6 @@ export default function App() {
                 </div>
               </label>
 
-              <div className="finance-section">
-              <div className="panel-header-row">
-                <span className="panel-title">
-                  <Landmark size={13} className="inline-icon" /> Empréstimos &amp; Renovação de Frota
-                </span>
-                <button className="btn btn-xs btn-ghost" onClick={handleRenewFleet}>
-                  Renovar Frota (R$ {(lines.filter((l) => l.segments.length > 0).length * 4.5).toFixed(1)} mi)
-                </button>
-              </div>
-              <div className="loan-grid">
-                <div className="loan-card">
-                  <strong>Linha de Crédito Básica</strong>
-                  <span className="muted">R$ 100 mi • Juros 6%</span>
-                  <button
-                    className="btn btn-xs btn-primary"
-                    onClick={() => handleTakeLoan(100, 6, 'Crédito Básico')}
-                  >
-                    Solicitar R$ 100 mi
-                  </button>
-                </div>
-                <div className="loan-card">
-                  <strong>Fundo Metroviário</strong>
-                  <span className="muted">R$ 300 mi • Juros 8%</span>
-                  <button
-                    className="btn btn-xs btn-primary"
-                    onClick={() => handleTakeLoan(300, 8, 'Fundo Metroviário')}
-                  >
-                    Solicitar R$ 300 mi
-                  </button>
-                </div>
-                <div className="loan-card">
-                  <strong>PAC Mobilidade</strong>
-                  <span className="muted">R$ 600 mi • Juros 10%</span>
-                  <button
-                    className="btn btn-xs btn-primary"
-                    onClick={() => handleTakeLoan(600, 10, 'PAC Mobilidade')}
-                  >
-                    Solicitar R$ 600 mi
-                  </button>
-                </div>
-              </div>
-              {loans.length > 0 && (
-                <div className="express-stop-grid" style={{ marginTop: 8 }}>
-                  {loans.map((loan) => (
-                    <button
-                      key={loan.id}
-                      className="btn btn-xs btn-ghost"
-                      onClick={() => handleRepayLoan(loan.id)}
-                      title="Clique para quitar o saldo devedor"
-                    >
-                      {loan.label}: resta R$ {loan.remainingMillions.toFixed(1)} mi (Quitar)
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
             <div className="modal-footer">
                 <button
                   type="button"
@@ -4579,63 +4198,6 @@ export default function App() {
                   onChange={(e) => setTracestrackKey(e.target.value)}
                 />
               </label>
-
-              <div className="finance-section">
-              <div className="panel-header-row">
-                <span className="panel-title">
-                  <Landmark size={13} className="inline-icon" /> Empréstimos &amp; Renovação de Frota
-                </span>
-                <button className="btn btn-xs btn-ghost" onClick={handleRenewFleet}>
-                  Renovar Frota (R$ {(lines.filter((l) => l.segments.length > 0).length * 4.5).toFixed(1)} mi)
-                </button>
-              </div>
-              <div className="loan-grid">
-                <div className="loan-card">
-                  <strong>Linha de Crédito Básica</strong>
-                  <span className="muted">R$ 100 mi • Juros 6%</span>
-                  <button
-                    className="btn btn-xs btn-primary"
-                    onClick={() => handleTakeLoan(100, 6, 'Crédito Básico')}
-                  >
-                    Solicitar R$ 100 mi
-                  </button>
-                </div>
-                <div className="loan-card">
-                  <strong>Fundo Metroviário</strong>
-                  <span className="muted">R$ 300 mi • Juros 8%</span>
-                  <button
-                    className="btn btn-xs btn-primary"
-                    onClick={() => handleTakeLoan(300, 8, 'Fundo Metroviário')}
-                  >
-                    Solicitar R$ 300 mi
-                  </button>
-                </div>
-                <div className="loan-card">
-                  <strong>PAC Mobilidade</strong>
-                  <span className="muted">R$ 600 mi • Juros 10%</span>
-                  <button
-                    className="btn btn-xs btn-primary"
-                    onClick={() => handleTakeLoan(600, 10, 'PAC Mobilidade')}
-                  >
-                    Solicitar R$ 600 mi
-                  </button>
-                </div>
-              </div>
-              {loans.length > 0 && (
-                <div className="express-stop-grid" style={{ marginTop: 8 }}>
-                  {loans.map((loan) => (
-                    <button
-                      key={loan.id}
-                      className="btn btn-xs btn-ghost"
-                      onClick={() => handleRepayLoan(loan.id)}
-                      title="Clique para quitar o saldo devedor"
-                    >
-                      {loan.label}: resta R$ {loan.remainingMillions.toFixed(1)} mi (Quitar)
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
 
             <div className="modal-footer">
                 <button
@@ -4774,6 +4336,34 @@ export default function App() {
             onRouteDestChange={setRouteDestId}
             simulatedRoute={simulatedRoute}
             onClose={() => setShowNetworkHub(false)}
+          />
+        )}
+
+        {showFinanceModal && (
+          <FinanceHubModal
+            lang={lang}
+            activeTab={financeTab}
+            onTabChange={setFinanceTab}
+            budgetMillions={budgetMillions}
+            liveStats={liveStats}
+            lines={lines}
+            stations={stations}
+            tariffConfig={tariffConfig}
+            onChangeTariffConfig={setTariffConfig}
+            loans={loans}
+            onTakeLoan={handleTakeLoan}
+            onRepayLoan={handleRepayLoan}
+            onRenewFleet={handleRenewFleet}
+            cashflowHistory={cashflowHistory}
+            onApplyAndClose={() => {
+              setShowFinanceModal(false);
+              showToast(
+                lang === 'en'
+                  ? 'Financial policy updated!'
+                  : 'Política tarifária atualizada!'
+              );
+            }}
+            onClose={() => setShowFinanceModal(false)}
           />
         )}
 
