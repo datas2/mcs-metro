@@ -198,17 +198,21 @@ export default function CityHubModal({
                 </span>
                 <strong>
                   {satisfactionPct}%{' '}
-                  {satisfactionPct >= 75
+                  {satisfactionPct === 0
                     ? isEn
-                      ? '(Great — subsidy active)'
-                      : '(Ótima — subsídio ativo)'
-                    : satisfactionPct >= 55
+                      ? '(No active lines)'
+                      : '(Sem linhas ativas)'
+                    : satisfactionPct >= 75
                       ? isEn
-                        ? '(Fair)'
-                        : '(Regular)'
-                      : isEn
-                        ? '(Critical)'
-                        : '(Crítica)'}
+                        ? '(Great — subsidy active)'
+                        : '(Ótima — subsídio ativo)'
+                      : satisfactionPct >= 55
+                        ? isEn
+                          ? '(Fair)'
+                          : '(Regular)'
+                        : isEn
+                          ? '(Critical)'
+                          : '(Crítica)'}
                 </strong>
               </div>
               <div className="dossier-stat-box">
@@ -226,24 +230,36 @@ export default function CityHubModal({
             </div>
 
             <div className="modal-split-box">
-              <div className="modal-split-head">
-                <span>{isEn ? 'Current Modal Split' : 'Divisão Modal Atual'}</span>
-                <span className="muted">
-                  {isEn ? 'Car' : 'Carro'} {city.profile.modalSplitCarPct}% •{' '}
-                  {isEn ? 'Public Transit' : 'Transporte Público'}{' '}
-                  {city.profile.modalSplitTransitPct}%
-                </span>
-              </div>
-              <div className="modal-split-bar">
-                <div
-                  className="split-car"
-                  style={{ width: `${city.profile.modalSplitCarPct}%` }}
-                />
-                <div
-                  className="split-transit"
-                  style={{ width: `${city.profile.modalSplitTransitPct}%` }}
-                />
-              </div>
+              {(() => {
+                const carPct = city.profile.modalSplitCarPct;
+                const transitPct = city.profile.modalSplitTransitPct;
+                const otherPct = Math.max(0, 100 - carPct - transitPct);
+                return (
+                  <>
+                    <div className="modal-split-head">
+                      <span>{isEn ? 'Current Modal Split' : 'Divisão Modal Atual'}</span>
+                      <span className="muted" style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#f59e0b' }} />
+                          {isEn ? 'Car' : 'Carro'} {carPct}%
+                        </span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#34d399' }} />
+                          {isEn ? 'Public Transit' : 'Transporte Público'} {transitPct}%
+                        </span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'rgba(255,255,255,0.28)' }} />
+                          {isEn ? 'Walk / Bike / Other' : 'A pé / Bike / Outros'} {otherPct}%
+                        </span>
+                      </span>
+                    </div>
+                    <div className="modal-split-bar">
+                      <div className="split-car" style={{ width: `${carPct}%` }} />
+                      <div className="split-transit" style={{ width: `${transitPct}%` }} />
+                    </div>
+                  </>
+                );
+              })()}
             </div>
 
             <div className="challenges-box">
@@ -316,15 +332,17 @@ export default function CityHubModal({
 
         {activeTab === 'events' && (
           <div className="modal-form">
-            <div className="segmented" style={{ marginBottom: 6 }}>
+            <div className="mode-toggle" style={{ marginBottom: 6 }}>
               <button
-                className={difficultyMode === 'realistic' ? 'active' : ''}
+                type="button"
+                className={`mode-btn ${difficultyMode === 'realistic' ? 'active' : ''}`}
                 onClick={() => onChangeDifficultyMode('realistic')}
               >
                 {isEn ? 'Realistic Mode (Crises & Weather)' : 'Modo Realista (Crises & Clima)'}
               </button>
               <button
-                className={difficultyMode === 'relaxed' ? 'active' : ''}
+                type="button"
+                className={`mode-btn ${difficultyMode === 'relaxed' ? 'active' : ''}`}
                 onClick={() => onChangeDifficultyMode('relaxed')}
               >
                 {isEn ? 'Free / Relaxed Mode' : 'Modo Livre / Relaxado'}

@@ -2477,7 +2477,7 @@ export default function App() {
             {activeEvent ? <Zap size={14} /> : <Compass size={14} />}
             {t(lang, 'city')}
             <span className="hud-mini-badge">
-              {liveStats?.networkMetrics.satisfactionPct ?? 76}% • {completedGoalsCount}/{cityGoals.length}
+              {liveStats?.networkMetrics.satisfactionPct ?? 0}% • {completedGoalsCount}/{cityGoals.length}
             </span>
           </button>
 
@@ -4328,7 +4328,7 @@ export default function App() {
             activeTab={cityTab}
             onTabChange={(t) => handleOpenCityHub(t)}
             goals={cityGoals}
-            satisfactionPct={liveStats?.networkMetrics.satisfactionPct ?? 76}
+            satisfactionPct={liveStats?.networkMetrics.satisfactionPct ?? 0}
             difficultyMode={difficultyMode}
             onChangeDifficultyMode={(mode) => {
               setDifficultyMode(mode);

@@ -714,26 +714,27 @@ export function computeSimulationSnapshot(
     activeLineCount > 0 ? Number((headwaySum / activeLineCount).toFixed(1)) : 0;
   const avgOccupancyPct = activeLineCount > 0 ? Math.round(occSum / activeLineCount) : 0;
 
-  // Popular Satisfaction Index (0-100%)
-  let satisfactionScore = activeLineCount > 0 ? 76 : 65;
-  if (avgOccupancyPct > 85) {
-    satisfactionScore -= (avgOccupancyPct - 85) * 0.65;
-  }
+  // Popular Satisfaction Index (0-100%): 0% when no lines are operating yet
+  let satisfactionPct = 0;
   if (activeLineCount > 0) {
+    let satisfactionScore = 58 + Math.min(18, activeLineCount * 4);
+    if (avgOccupancyPct > 85) {
+      satisfactionScore -= (avgOccupancyPct - 85) * 0.65;
+    }
     if (avgHeadwayMinutes <= 6) satisfactionScore += 8;
     else if (avgHeadwayMinutes > 14) {
       satisfactionScore -= Math.min(18, (avgHeadwayMinutes - 14) * 1.5);
     }
+    const refFare =
+      tariffConfig.pricingMode === 'unified'
+        ? tariffConfig.unifiedFareBrl
+        : tariffConfig.faresByModeBrl.metro;
+    if (refFare <= 5.5) satisfactionScore += 4;
+    else satisfactionScore -= Math.min(15, (refFare - 5.5) * 2.5);
+    if (tariffConfig.integrationEnabled) satisfactionScore += 5;
+    if (activeEvent?.severity === 'crisis') satisfactionScore -= 6;
+    satisfactionPct = Math.max(15, Math.min(100, Math.round(satisfactionScore)));
   }
-  const refFare =
-    tariffConfig.pricingMode === 'unified'
-      ? tariffConfig.unifiedFareBrl
-      : tariffConfig.faresByModeBrl.metro;
-  if (refFare <= 5.5) satisfactionScore += 4;
-  else satisfactionScore -= Math.min(15, (refFare - 5.5) * 2.5);
-  if (tariffConfig.integrationEnabled) satisfactionScore += 5;
-  if (activeEvent?.severity === 'crisis') satisfactionScore -= 6;
-  const satisfactionPct = Math.max(15, Math.min(100, Math.round(satisfactionScore)));
 
   // Municipal subsidy proportional to ticket revenue (10%–20%) when satisfaction >= 68%
   const subsidyPerCycleMillions =

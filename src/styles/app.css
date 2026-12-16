@@ -2423,3 +2423,16 @@ body,
   width: auto;
   display: block;
 }
+
+/* --- Tarifa por Modal em Colunas (2-3 linhas) --- */
+.fare-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .fare-mode-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
