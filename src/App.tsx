@@ -11,10 +11,8 @@ import {
   Clock,
   Compass,
   Download,
-  FolderOpen,
   Globe,
   HelpCircle,
-  Layers,
   Leaf,
   MapPin,
   MousePointer,
@@ -22,7 +20,6 @@ import {
   Play,
   Plus,
   Route,
-  Settings,
   Sparkles,
   TrainFront,
   Trash2,
@@ -35,13 +32,11 @@ import {
   Zap,
 } from 'lucide-react';
 import type { CityHubTab } from './components/modals/CityHubModal';
-import type { FileHubTab } from './components/modals/FileHubModal';
 import type { FinanceHubTab } from './components/modals/FinanceHubModal';
 import type { NetworkHubTab } from './components/modals/NetworkHubModal';
 
 const CityHubModal = lazy(() => import('./components/modals/CityHubModal'));
 const NetworkHubModal = lazy(() => import('./components/modals/NetworkHubModal'));
-const FileHubModal = lazy(() => import('./components/modals/FileHubModal'));
 const FinanceHubModal = lazy(() => import('./components/modals/FinanceHubModal'));
 const TutorialModal = lazy(() => import('./components/modals/TutorialModal'));
 import {
@@ -265,8 +260,6 @@ export default function App() {
   const [cityTab, setCityTab] = useState<CityHubTab>('profile');
   const [showNetworkHub, setShowNetworkHub] = useState<boolean>(false);
   const [networkTab, setNetworkTab] = useState<NetworkHubTab>('overview');
-  const [showFileHub, setShowFileHub] = useState<boolean>(false);
-  const [fileTab, setFileTab] = useState<FileHubTab>('saves');
   const [showFinanceModal, setShowFinanceModal] = useState<boolean>(false);
   const [financeTab, setFinanceTab] = useState<FinanceHubTab>('overview');
   const [showTimeModal, setShowTimeModal] = useState<boolean>(false);
@@ -305,7 +298,6 @@ export default function App() {
   const [tariffConfig, setTariffConfig] = useState<TariffConfig>(() => ({
     ...DEFAULT_TARIFF_CONFIG,
   }));
-  const [showMapSettings, setShowMapSettings] = useState<boolean>(false);
   const [showNewLineModal, setShowNewLineModal] = useState<boolean>(false);
   const [savedMaps, setSavedMaps] = useState<GameNetworkSave[]>([]);
   const [toast, setToast] = useState<string | null>(null);
@@ -980,7 +972,7 @@ export default function App() {
     setConnectFromStationId(null);
     setSelectedStationId(null);
     setTool('station');
-    setShowFileHub(false);
+    setShowCityHub(false);
     showToast(`Novo mapa iniciado em ${city.name} (${city.state})!`);
   };
 
@@ -2091,11 +2083,13 @@ export default function App() {
     }
   };
 
-  const handleOpenFileHub = async (tab: FileHubTab = 'saves') => {
-    setFileTab(tab);
-    setShowFileHub(true);
-    const localSaves = await listSavedGamesFromDb();
-    setSavedMaps(localSaves);
+  const handleOpenCityHub = async (tab: CityHubTab = 'profile') => {
+    setCityTab(tab);
+    setShowCityHub(true);
+    if (tab === 'files') {
+      const localSaves = await listSavedGamesFromDb();
+      setSavedMaps(localSaves);
+    }
   };
 
   const handleResumeMatch = async () => {
@@ -2187,7 +2181,7 @@ export default function App() {
       setSelectedStationId(null);
       setUndoStack([]);
       setRedoStack([]);
-      setShowFileHub(false);
+      setShowCityHub(false);
       showToast(`Arquivo "${file.name}" importado com sucesso!`);
     } catch (err) {
       showToast(
@@ -2218,7 +2212,7 @@ export default function App() {
     setUndoStack([]);
     setRedoStack([]);
     clearAutosaveFromDb();
-    setShowFileHub(false);
+    setShowCityHub(false);
     showToast(`Mapa "${save.name}" carregado!`);
   };
 
@@ -2247,7 +2241,7 @@ export default function App() {
     localStorage.setItem('mcs_metro_tracestrack_key', key);
     setTileWarning(null);
     setBaseMapStyle('tracestrack');
-    setShowMapSettings(false);
+    setShowCityHub(false);
     showToast('Chave Tracestrack Topo salva!');
   };
 
@@ -2324,8 +2318,8 @@ export default function App() {
           {/* 1. Cidade / City */}
           <button
             className={`btn btn-sm ${activeEvent ? 'btn-event-active' : 'btn-ghost'}`}
-            onClick={() => setShowCityHub(true)}
-            title="Perfil Urbano, Polos, Metas, Satisfação e Eventos"
+            onClick={() => handleOpenCityHub('profile')}
+            title="Perfil Urbano, Polos, Metas, Eventos, Arquivo e Camadas do Mapa"
           >
             {activeEvent ? <Zap size={14} /> : <Compass size={14} />}
             {t(lang, 'city')}
@@ -2433,22 +2427,6 @@ export default function App() {
 
           <button
             className="btn btn-ghost btn-sm"
-            onClick={() => handleOpenFileHub('saves')}
-            title="Novo Mapa, Salvar, Abrir, Exportar e Importar"
-          >
-            <FolderOpen size={14} />
-            {t(lang, 'file')}
-          </button>
-          <button
-            className="btn btn-ghost btn-sm"
-            onClick={() => setShowMapSettings(true)}
-            title="Camada do mapa e rótulos"
-          >
-            <Layers size={14} />
-            {t(lang, 'map')}
-          </button>
-          <button
-            className="btn btn-ghost btn-sm"
             onClick={() => {
               const next: Language = lang === 'pt' ? 'en' : 'pt';
               setLang(next);
@@ -2516,7 +2494,7 @@ export default function App() {
           <div className="tile-warning-actions">
             <button
               className="btn btn-primary btn-xs"
-              onClick={() => setShowMapSettings(true)}
+              onClick={() => handleOpenCityHub('map')}
             >
               Inserir API Key
             </button>
@@ -4084,134 +4062,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Modal: Map Layer & Tracestrack Topo Settings */}
-      {showMapSettings && (
-        <div className="modal-backdrop" onClick={() => setShowMapSettings(false)}>
-          <div className="modal-card modal-sm" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2>
-                <Settings size={16} className="inline-icon" /> Camada do Mapa
-              </h2>
-              <button
-                className="btn-icon-only"
-                onClick={() => setShowMapSettings(false)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <div className="modal-form">
-              <div className="layer-options">
-                {(
-                  [
-                    {
-                      id: 'tracestrack',
-                      name: 'Tracestrack Topo (OpenStreetMap)',
-                      desc: 'Mapa topográfico detalhado com curvas de nível.',
-                    },
-                    {
-                      id: 'opentopomap',
-                      name: 'OpenTopoMap',
-                      desc: 'Alternativa topográfica aberta baseada em OSM.',
-                    },
-                    {
-                      id: 'osm',
-                      name: 'OpenStreetMap Padrão',
-                      desc: 'Mapa urbano clássico com ruas e bairros.',
-                    },
-                    {
-                      id: 'positron',
-                      name: 'Carto Claro (Planejamento)',
-                      desc: 'Fundo limpo para destacar as linhas de metrô e VLT.',
-                    },
-                  ] as const
-                ).map((layer) => (
-                  <button
-                    key={layer.id}
-                    className={`layer-option ${baseMapStyle === layer.id ? 'active' : ''}`}
-                    onClick={() => setBaseMapStyle(layer.id)}
-                  >
-                    <strong>{layer.name}</strong>
-                    <span>{layer.desc}</span>
-                  </button>
-                ))}
-              </div>
-
-              <label className="toggle-inline">
-                <input
-                  type="checkbox"
-                  checked={showStationLabels}
-                  onChange={(e) => setShowStationLabels(e.target.checked)}
-                />
-                <span>Exibir nomes e filas fixos nos pontos do mapa</span>
-              </label>
-
-              <div className="panel-title" style={{ marginTop: 6 }}>
-                Camadas de Vida no Mapa
-              </div>
-              <label className="toggle-inline">
-                <input
-                  type="checkbox"
-                  checked={mapLayers.showDemandHeatmap}
-                  onChange={(e) =>
-                    setMapLayers((prev) => ({
-                      ...prev,
-                      showDemandHeatmap: e.target.checked,
-                    }))
-                  }
-                />
-                <span>Heatmap de demanda e polos geradores</span>
-              </label>
-              <label className="toggle-inline">
-                <input
-                  type="checkbox"
-                  checked={mapLayers.showCriticalAlerts}
-                  onChange={(e) =>
-                    setMapLayers((prev) => ({
-                      ...prev,
-                      showCriticalAlerts: e.target.checked,
-                    }))
-                  }
-                />
-                <span>Alerta pulsante em estações críticas (&gt;85% lotação)</span>
-              </label>
-              <label className="toggle-inline">
-                <input
-                  type="checkbox"
-                  checked={mapLayers.showTransferFlow}
-                  onChange={(e) =>
-                    setMapLayers((prev) => ({
-                      ...prev,
-                      showTransferFlow: e.target.checked,
-                    }))
-                  }
-                />
-                <span>Indicador de fluxo de baldeação em integrações</span>
-              </label>
-
-              <label className="form-label">
-                Tracestrack API Key (opcional)
-                <input
-                  type="text"
-                  className="text-input"
-                  placeholder="Cole sua key do console.tracestrack.com"
-                  value={tracestrackKey}
-                  onChange={(e) => setTracestrackKey(e.target.value)}
-                />
-              </label>
-
-            <div className="modal-footer">
-                <button
-                  className="btn btn-primary"
-                  onClick={() => handleSaveTracestrackKey(tracestrackKey)}
-                >
-                  Aplicar Camada
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {resumeCandidate && (
         <div className="modal-backdrop">
           <div className="modal-card modal-sm" onClick={(e) => e.stopPropagation()}>
@@ -4284,8 +4134,9 @@ export default function App() {
           <CityHubModal
             lang={lang}
             city={currentCity}
+            cities={cities}
             activeTab={cityTab}
-            onTabChange={setCityTab}
+            onTabChange={(t) => handleOpenCityHub(t)}
             goals={cityGoals}
             satisfactionPct={liveStats?.networkMetrics.satisfactionPct ?? 76}
             difficultyMode={difficultyMode}
@@ -4303,6 +4154,30 @@ export default function App() {
               showToast(ev ? `Evento "${ev.title}" ativado!` : "Evento encerrado.");
             }}
             onFocusPole={handleFocusPole}
+            savedMaps={savedMaps}
+            citySearchQuery={citySearchQuery}
+            onCitySearchQueryChange={setCitySearchQuery}
+            citySearchResults={citySearchResults}
+            isSearchingCity={isSearchingCity}
+            isBuildingCustomCity={isBuildingCustomCity}
+            onSearchCity={handleSearchCity}
+            onSelectCustomCity={handleSelectCustomCity}
+            onStartNewCity={handleStartNewCity}
+            onSaveNetwork={handleSaveNetwork}
+            onLoadSave={handleLoadSave}
+            onDeleteSave={handleDeleteSave}
+            onExportJson={handleExportGameJson}
+            onExportGeoJson={handleExportGeoJson}
+            onImportFile={handleImportGameFile}
+            baseMapStyle={baseMapStyle}
+            onChangeBaseMapStyle={setBaseMapStyle}
+            showStationLabels={showStationLabels}
+            onChangeShowStationLabels={setShowStationLabels}
+            mapLayers={mapLayers}
+            onChangeMapLayers={setMapLayers}
+            tracestrackKey={tracestrackKey}
+            onChangeTracestrackKey={setTracestrackKey}
+            onSaveTracestrackKey={handleSaveTracestrackKey}
             onClose={() => setShowCityHub(false)}
           />
         )}
@@ -4364,32 +4239,6 @@ export default function App() {
               );
             }}
             onClose={() => setShowFinanceModal(false)}
-          />
-        )}
-
-        {showFileHub && (
-          <FileHubModal
-            lang={lang}
-            activeTab={fileTab}
-            onTabChange={setFileTab}
-            currentCity={currentCity}
-            cities={cities}
-            savedMaps={savedMaps}
-            citySearchQuery={citySearchQuery}
-            onCitySearchQueryChange={setCitySearchQuery}
-            citySearchResults={citySearchResults}
-            isSearchingCity={isSearchingCity}
-            isBuildingCustomCity={isBuildingCustomCity}
-            onSearchCity={handleSearchCity}
-            onSelectCustomCity={handleSelectCustomCity}
-            onStartNewCity={handleStartNewCity}
-            onSaveNetwork={handleSaveNetwork}
-            onLoadSave={handleLoadSave}
-            onDeleteSave={handleDeleteSave}
-            onExportJson={handleExportGameJson}
-            onExportGeoJson={handleExportGeoJson}
-            onImportFile={handleImportGameFile}
-            onClose={() => setShowFileHub(false)}
           />
         )}
 
