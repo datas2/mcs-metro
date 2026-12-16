@@ -291,6 +291,9 @@ if (process.env.NODE_ENV === 'production') {
         res.sendFile(path.join(DIST_DIR, 'index.html'));
     });
 }
-app.listen(PORT, () => {
-    console.log(`[mcs-metro] Node.js server listening on http://localhost:${PORT}`);
-});
+export { app };
+if (process.env.NODE_ENV !== 'test') {
+    app.listen(PORT, () => {
+        console.log(`[mcs-metro] Node.js server listening on http://localhost:${PORT}`);
+    });
+}

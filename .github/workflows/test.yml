@@ -31,5 +31,8 @@ jobs:
       - name: "Run TypeScript typecheck"
         run: npm run typecheck
 
+      - name: "Run unit and integration tests"
+        run: npm test
+
       - name: "Build client and server"
         run: npm run build

@@ -1,4 +1,4 @@
-.PHONY: help install dev chrome edge browser prod prod-chrome prod-edge check typecheck build clean
+.PHONY: help install dev chrome edge browser prod prod-chrome prod-edge test check typecheck build clean
 
 DEV_URL := http://localhost:5173
 PROD_URL := http://localhost:3001
@@ -59,7 +59,10 @@ typecheck: ## Run TypeScript typecheck (frontend and backend)
 build: ## Build production bundles (dist and dist-server)
 	npm run build
 
-check: typecheck build ## Run typecheck and full production build
+test: ## Run unit and integration test suites
+	npm test
+
+check: typecheck test build ## Run typecheck, tests, and full production build
 
 prod: build ## Build and start Node.js server in production mode (port 3001)
 	npm start
