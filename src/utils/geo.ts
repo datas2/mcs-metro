@@ -145,6 +145,57 @@ export function bearingDegrees(
   return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
 }
 
+export function projectPointOntoPolyline(
+  target: { lat: number; lng: number },
+  points: Array<{ lat: number; lng: number }>
+): {
+  lat: number;
+  lng: number;
+  distanceKm: number;
+  subSegmentIndex: number;
+} | null {
+  if (points.length < 2) return null;
+  const cosLat = Math.cos(toRad(target.lat)) || 1;
+  let bestDistKm = Infinity;
+  let bestLat = target.lat;
+  let bestLng = target.lng;
+  let bestIdx = 0;
+
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const ax = a.lng * cosLat;
+    const ay = a.lat;
+    const bx = b.lng * cosLat;
+    const by = b.lat;
+    const px = target.lng * cosLat;
+    const py = target.lat;
+
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    const t =
+      lenSq > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq)) : 0;
+
+    const projLat = a.lat + (b.lat - a.lat) * t;
+    const projLng = a.lng + (b.lng - a.lng) * t;
+    const dKm = haversineDistanceKm(target, { lat: projLat, lng: projLng });
+    if (dKm < bestDistKm) {
+      bestDistKm = dKm;
+      bestLat = projLat;
+      bestLng = projLng;
+      bestIdx = i;
+    }
+  }
+
+  return {
+    lat: bestLat,
+    lng: bestLng,
+    distanceKm: bestDistKm,
+    subSegmentIndex: bestIdx,
+  };
+}
+
 export function formatCurrencyMillions(millions: number): string {
   if (Math.abs(millions) >= 1000) {
     return `R$ ${(millions / 1000).toFixed(2).replace('.', ',')} bi`;

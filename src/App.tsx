@@ -78,6 +78,7 @@ import {
   formatCurrencyMillions,
   haversineDistanceKm,
   polylineDistanceKm,
+  projectPointOntoPolyline,
 } from './utils/geo';
 import {
   CATCHMENT_RADII,
@@ -1031,9 +1032,53 @@ export default function App() {
                 ? 'elevated'
                 : activeElevation;
 
+      const hitThresholdKm = Math.max(0.035, 0.06 * Math.pow(2, 13 - mapZoom));
+      const stationsById = new Map(stations.map((s) => [s.id, s]));
+      let snapLat = lat;
+      let snapLng = lng;
+      let bestSnapDist = Infinity;
+
+      const lineHits = new Map<
+        string,
+        { segId: string; subSegmentIndex: number; lat: number; lng: number }
+      >();
+
+      for (const line of lines) {
+        if (!kindSpec.allowedModes.includes(line.mode)) continue;
+        let lineBest:
+          | { segId: string; subSegmentIndex: number; lat: number; lng: number; d: number }
+          | null = null;
+        for (const seg of line.segments) {
+          const fromSt = stationsById.get(seg.fromStationId);
+          const toSt = stationsById.get(seg.toStationId);
+          if (!fromSt || !toSt) continue;
+          const pts = buildSegmentPoints(fromSt, toSt, seg.waypoints);
+          const proj = projectPointOntoPolyline({ lat, lng }, pts);
+          if (proj && proj.distanceKm <= hitThresholdKm) {
+            if (!lineBest || proj.distanceKm < lineBest.d) {
+              lineBest = {
+                segId: seg.id,
+                subSegmentIndex: proj.subSegmentIndex,
+                lat: proj.lat,
+                lng: proj.lng,
+                d: proj.distanceKm,
+              };
+            }
+          }
+        }
+        if (lineBest) {
+          lineHits.set(line.id, lineBest);
+          if (lineBest.d < bestSnapDist) {
+            bestSnapDist = lineBest.d;
+            snapLat = lineBest.lat;
+            snapLng = lineBest.lng;
+          }
+        }
+      }
+
       const impact = estimateStationImpact(
-        lat,
-        lng,
+        snapLat,
+        snapLng,
         currentCity,
         stations,
         elevForImpact,
@@ -1058,8 +1103,8 @@ export default function App() {
       const newStation: Station = {
         id: createId('st'),
         name: defaultName,
-        lat,
-        lng,
+        lat: snapLat,
+        lng: snapLng,
         kind: newStationKind,
         buildCostMillions: stationCost,
         createdAt: Date.now(),
@@ -1067,11 +1112,83 @@ export default function App() {
       };
 
       setStations((prev) => [...prev, newStation]);
+      if (lineHits.size > 0) {
+        setLines((prevLines) =>
+          prevLines.map((line) => {
+            const hit = lineHits.get(line.id);
+            if (!hit) return line;
+            const segIdx = line.segments.findIndex((s) => s.id === hit.segId);
+            if (segIdx === -1) return line;
+            const seg = line.segments[segIdx];
+            const fromSt = stationsById.get(seg.fromStationId);
+            const toSt = stationsById.get(seg.toStationId);
+            if (!fromSt || !toSt) return line;
+
+            const pts = buildSegmentPoints(fromSt, toSt, seg.waypoints);
+            const leftWaypoints = pts
+              .slice(1, hit.subSegmentIndex + 1)
+              .map((p) => [p.lat, p.lng] as [number, number]);
+            const rightWaypoints = pts
+              .slice(hit.subSegmentIndex + 1, -1)
+              .map((p) => [p.lat, p.lng] as [number, number]);
+
+            const distA = Math.max(
+              0.03,
+              polylineDistanceKm(buildSegmentPoints(fromSt, newStation, leftWaypoints))
+            );
+            const distB = Math.max(
+              0.03,
+              polylineDistanceKm(buildSegmentPoints(newStation, toSt, rightWaypoints))
+            );
+            const totalDist = Math.max(0.06, distA + distB);
+
+            const segA: LineSegment = {
+              id: createId('seg'),
+              fromStationId: seg.fromStationId,
+              toStationId: newStation.id,
+              elevation: seg.elevation,
+              distanceKm: distA,
+              costMillions: Number((seg.costMillions * (distA / totalDist)).toFixed(2)),
+              waypoints: leftWaypoints.length > 0 ? leftWaypoints : undefined,
+            };
+            const segB: LineSegment = {
+              id: createId('seg'),
+              fromStationId: newStation.id,
+              toStationId: seg.toStationId,
+              elevation: seg.elevation,
+              distanceKm: distB,
+              costMillions: Number((seg.costMillions * (distB / totalDist)).toFixed(2)),
+              waypoints: rightWaypoints.length > 0 ? rightWaypoints : undefined,
+            };
+
+            const nextSegments = [
+              ...line.segments.slice(0, segIdx),
+              segA,
+              segB,
+              ...line.segments.slice(segIdx + 1),
+            ];
+            const nextStationIds = [
+              nextSegments[0].fromStationId,
+              ...nextSegments.map((s) => s.toStationId),
+            ];
+            return {
+              ...line,
+              segments: nextSegments,
+              stationIds: nextStationIds,
+            };
+          })
+        );
+      }
+
       setBudgetMillions((prev) => Number((prev - stationCost).toFixed(2)));
       setSelectedStationId(newStation.id);
       playStationSound(soundEnabled);
       showToast(
-        `${newStation.name} criado (-${formatCurrencyMillions(stationCost)} • ${formatCompactNumber(impact.carsRemovedPerDay)} carros/dia fora das ruas)`
+        lineHits.size > 0
+          ? lang === 'en'
+            ? `${newStation.name} inserted & integrated into ${lineHits.size} line(s)!`
+            : `${newStation.name} inserida e integrada em ${lineHits.size} linha(s)!`
+          : `${newStation.name} criado (-${formatCurrencyMillions(stationCost)} • ${formatCompactNumber(impact.carsRemovedPerDay)} carros/dia fora das ruas)`
       );
 
       // Silently enrich station with real-world OSM POIs in the background
@@ -1095,12 +1212,19 @@ export default function App() {
     },
     [
       budgetMillions,
+      budgetMode,
       stations,
+      lines,
+      mapZoom,
       newStationKind,
       effectivePreviewMode,
       currentCity,
       activeElevation,
       catchmentRadiusMeters,
+      cities,
+      soundEnabled,
+      lang,
+      pushUndoSnapshot,
       showToast,
     ]
   );
@@ -3721,20 +3845,35 @@ export default function App() {
               <div className="schedules-list">
                 {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((modeKey) => {
                   const sched = operatingSchedules[modeKey];
-                  const isOpenNow = isModeOperatingNow(
-                    sched,
-                    currentClock.dayIndex,
-                    currentClock.hour
+                  const hasActiveModeLines = lines.some(
+                    (l) => l.mode === modeKey && l.segments.length > 0
                   );
+                  const isOpenNow =
+                    hasActiveModeLines &&
+                    isModeOperatingNow(
+                      sched,
+                      currentClock.dayIndex,
+                      currentClock.hour
+                    );
                   return (
                     <div key={modeKey} className="schedule-card">
                       <div className="schedule-head">
                         <div>
-                          <strong>{LINE_MODE_SPECS[modeKey].shortLabel}</strong>
+                          <strong>{getModeLabel(lang, modeKey)}</strong>
                           <span
                             className={`schedule-status ${isOpenNow ? 'open' : 'closed'}`}
                           >
-                            {isOpenNow ? 'Em operação agora' : 'Fechado agora'}
+                            {!hasActiveModeLines
+                              ? lang === 'en'
+                                ? 'Not built (Closed)'
+                                : 'Sem linhas (Fechado)'
+                              : isOpenNow
+                                ? lang === 'en'
+                                  ? 'Operating now'
+                                  : 'Em operação agora'
+                                : lang === 'en'
+                                  ? 'Closed now'
+                                  : 'Fechado agora'}
                           </span>
                         </div>
                         <label className="toggle-inline">
