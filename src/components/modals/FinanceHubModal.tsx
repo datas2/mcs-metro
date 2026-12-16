@@ -3,6 +3,7 @@ import { BarChart3, Landmark, TrendingUp, Wallet, X } from 'lucide-react';
 import {
   INTERCITY_TIER_SPECS,
   LINE_MODE_SPECS,
+  type BudgetMode,
   type IntercitySpeedTier,
   type LineMode,
   type LoanRecord,
@@ -29,6 +30,8 @@ interface FinanceHubModalProps {
   activeTab: FinanceHubTab;
   onTabChange: (tab: FinanceHubTab) => void;
   budgetMillions: number;
+  budgetMode: BudgetMode;
+  onChangeBudgetMode: (mode: BudgetMode) => void;
   liveStats: SimulationSnapshot | null;
   lines: TransitLine[];
   stations: Station[];
@@ -48,6 +51,8 @@ export default function FinanceHubModal({
   activeTab,
   onTabChange,
   budgetMillions,
+  budgetMode,
+  onChangeBudgetMode,
   liveStats,
   lines,
   stations,
@@ -171,10 +176,29 @@ export default function FinanceHubModal({
 
         {activeTab === 'overview' && (
           <>
+            <div className="segmented" style={{ marginBottom: 4 }}>
+              <button
+                type="button"
+                className={budgetMode === 'realistic' ? 'active' : ''}
+                onClick={() => onChangeBudgetMode('realistic')}
+              >
+                {isEn ? 'Realistic Budget' : 'Orçamento Realista'}
+              </button>
+              <button
+                type="button"
+                className={budgetMode === 'creative' ? 'active' : ''}
+                onClick={() => onChangeBudgetMode('creative')}
+              >
+                {isEn ? 'Creative Mode (Unlimited Debt)' : 'Modo Criativo (Sem Limites)'}
+              </button>
+            </div>
+
             <div className="finance-kpis">
               <div className="dossier-stat-box">
                 <span className="stat-label">{isEn ? 'Current Budget' : 'Orçamento Atual'}</span>
-                <strong className="accent">{formatCurrencyMillions(budgetMillions)}</strong>
+                <strong className={budgetMillions < 0 ? 'amber' : 'accent'}>
+                  {formatCurrencyMillions(budgetMillions)}
+                </strong>
               </div>
               <div className="dossier-stat-box">
                 <span className="stat-label">{isEn ? 'Revenue / Cycle' : 'Receita / Ciclo'}</span>

@@ -52,6 +52,7 @@ export interface ParsedClock {
   formattedTime: string;
   periodLabel: string;
   seasonLabel: string;
+  holidayName: string | null;
 }
 
 export function getDayOfYearForMonthDay(monthIndex: number, dayOfMonth: number): number {
@@ -61,7 +62,72 @@ export function getDayOfYearForMonthDay(monthIndex: number, dayOfMonth: number):
   return sum + (clampedDay - 1);
 }
 
-export function parseYearMinutes(yearMinutes: number): ParsedClock {
+export function getSimMinutesPerRealSecond(simSpeed: number): number {
+  // 1 month (~43,200 sim minutes): 10m at 1x, 7m at 2x, 5m at 4x
+  if (simSpeed <= 0) return 0;
+  if (simSpeed >= 4) return 43200 / 300; // 144 sim-min/s -> 5 min/month
+  if (simSpeed >= 2) return 43200 / 420; // ~102.86 sim-min/s -> 7 min/month
+  return 43200 / 600; // 72 sim-min/s -> 10 min/month
+}
+
+export function getCalendarHoliday(
+  monthIndex: number,
+  dayOfMonth: number,
+  cityId?: string
+): string | null {
+  const key = `${monthIndex + 1}-${dayOfMonth}`;
+  const NATIONAL: Record<string, string> = {
+    '1-1': 'Confraternização Universal',
+    '2-15': 'Carnaval',
+    '2-16': 'Carnaval',
+    '4-21': 'Tiradentes',
+    '5-1': 'Dia do Trabalho',
+    '6-4': 'Corpus Christi',
+    '9-7': 'Independência do Brasil',
+    '10-12': 'N. Sra. Aparecida',
+    '11-2': 'Finados',
+    '11-15': 'Proclamação da República',
+    '11-20': 'Consciência Negra',
+    '12-25': 'Natal',
+  };
+  if (NATIONAL[key]) return NATIONAL[key];
+
+  // Local municipal holidays
+  if (cityId === 'sao-paulo' && key === '1-25') return 'Aniversário de São Paulo';
+  if (cityId === 'campinas' && key === '7-14') return 'Aniversário de Campinas';
+  if (cityId === 'curitiba' && key === '3-29') return 'Aniversário de Curitiba';
+  if (cityId === 'rio-de-janeiro' && key === '1-20') return 'São Sebastião (RJ)';
+  return null;
+}
+
+export function getModeSeasonalFactor(
+  mode: string,
+  monthIndex: number,
+  isHoliday: boolean
+): number {
+  let factor = 1.0;
+  const isVacationMonth = monthIndex === 0 || monthIndex === 6 || monthIndex === 11;
+  if (isVacationMonth) {
+    if (mode === 'intercity') factor = 1.24;
+    else if (mode === 'ferry') factor = 1.28;
+    else if (mode === 'cable_car') factor = 1.3;
+    else if (mode === 'bus' || mode === 'brt' || mode === 'trolleybus') factor = 0.88;
+  } else if (monthIndex >= 2 && monthIndex <= 5) {
+    if (mode === 'metro' || mode === 'vlt' || mode === 'bus' || mode === 'brt') {
+      factor = 1.06;
+    }
+  }
+
+  if (isHoliday) {
+    if (mode === 'ferry' || mode === 'cable_car') factor *= 1.32;
+    else if (mode === 'intercity') factor *= 1.18;
+    else factor *= 0.72;
+  }
+
+  return factor;
+}
+
+export function parseYearMinutes(yearMinutes: number, cityId?: string): ParsedClock {
   const normalized =
     ((Math.floor(yearMinutes) % MINUTES_PER_YEAR) + MINUTES_PER_YEAR) %
     MINUTES_PER_YEAR;
@@ -84,6 +150,8 @@ export function parseYearMinutes(yearMinutes: number): ParsedClock {
   const dayIndex = (dayOfYear + 3) % 7;
   const formattedTime = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 
+  const holidayName = getCalendarHoliday(monthIndex, dayOfMonth, cityId);
+
   return {
     dayOfYear,
     monthIndex,
@@ -96,8 +164,9 @@ export function parseYearMinutes(yearMinutes: number): ParsedClock {
     hour,
     minute,
     formattedTime,
-    periodLabel: getPeriodLabel(dayIndex, hour),
+    periodLabel: holidayName ? `Feriado: ${holidayName}` : getPeriodLabel(dayIndex, hour),
     seasonLabel: getSeasonLabel(monthIndex),
+    holidayName,
   };
 }
 

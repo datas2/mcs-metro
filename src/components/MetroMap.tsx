@@ -23,7 +23,7 @@ import {
   computeSimulationSnapshot,
   type SimulationSnapshot,
 } from '../utils/simulation';
-import { INITIAL_YEAR_MINUTES, MINUTES_PER_YEAR } from '../utils/timeDemand';
+import { INITIAL_YEAR_MINUTES, getSimMinutesPerRealSecond, MINUTES_PER_YEAR } from '../utils/timeDemand';
 
 export type MapTool = 'station' | 'connect' | 'select';
 export type BaseMapStyle = 'tracestrack' | 'opentopomap' | 'osm' | 'positron';
@@ -810,9 +810,9 @@ export function MetroMap({
 
       if (curSpeed > 0) {
         simTimeSec += dtSec * curSpeed;
-        // 3.5 simulated minutes per real second at 1x speed
+        const simMinPerSec = getSimMinutesPerRealSecond(curSpeed);
         yearMinutesRef.current =
-          (yearMinutesRef.current + dtSec * curSpeed * 3.5) % MINUTES_PER_YEAR;
+          (yearMinutesRef.current + dtSec * simMinPerSec) % MINUTES_PER_YEAR;
       }
 
       const snapshot = computeSimulationSnapshot(

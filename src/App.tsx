@@ -53,6 +53,7 @@ import {
   getStationRefundMillions,
   getVehicleCapacity,
   isModeOperatingNow,
+  type BudgetMode,
   type BusVehicleType,
   type CityPole,
   type CityPreset,
@@ -279,6 +280,16 @@ export default function App() {
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => isSoundEnabled());
   const [showTutorial, setShowTutorial] = useState<boolean>(false);
   const [difficultyMode, setDifficultyMode] = useState<GameDifficultyMode>('realistic');
+  const [budgetMode, setBudgetMode] = useState<BudgetMode>(() => {
+    try {
+      const saved = localStorage.getItem('mcs_metro_budget_mode');
+      return saved === 'creative' ? 'creative' : 'realistic';
+    } catch {
+      return 'realistic';
+    }
+  });
+  const budgetModeRef = useRef<BudgetMode>(budgetMode);
+  budgetModeRef.current = budgetMode;
   const [loans, setLoans] = useState<LoanRecord[]>([]);
   const [mapLayers, setMapLayers] = useState<MapVisualLayers>({
     showDemandHeatmap: false,
@@ -507,7 +518,12 @@ export default function App() {
       );
 
       setBudgetMillions((prev) =>
-        Number(Math.max(0, prev + netApplied).toFixed(1))
+        Number(
+          (budgetModeRef.current === 'creative'
+            ? prev + netApplied
+            : Math.max(0, prev + netApplied)
+          ).toFixed(1)
+        )
       );
 
       setCashflowHistory((prev) => [
@@ -995,7 +1011,7 @@ export default function App() {
         newStationKind,
         effectivePreviewMode
       );
-      if (budgetMillions < stationCost) {
+      if (budgetMode === 'realistic' && budgetMillions < stationCost) {
         showToast(
           `Orçamento insuficiente para construir ${kindSpec.label} (${formatCurrencyMillions(stationCost)}).`
         );
@@ -1091,7 +1107,7 @@ export default function App() {
 
   const handlePromoteToTerminal = (stationId: string) => {
     const upgradeCost = 25;
-    if (budgetMillions < upgradeCost) {
+    if (budgetMode === 'realistic' && budgetMillions < upgradeCost) {
       showToast(`Orçamento insuficiente para promover a Terminal (R$ ${upgradeCost} mi).`);
       return;
     }
@@ -1329,7 +1345,7 @@ export default function App() {
         targetLine.intercityTier
       );
 
-      if (budgetMillions < costMillions) {
+      if (budgetMode === 'realistic' && budgetMillions < costMillions) {
         showToast(
           `Orçamento insuficiente: trecho custa ${formatCurrencyMillions(costMillions)}.`
         );
@@ -1552,7 +1568,7 @@ export default function App() {
     e.preventDefault();
     const spec = LINE_MODE_SPECS[newLineMode];
     const setupCost = spec.implementationCostMillions;
-    if (budgetMillions < setupCost) {
+    if (budgetMode === 'realistic' && budgetMillions < setupCost) {
       showToast(
         `Orçamento insuficiente para implementar ${spec.shortLabel} (${formatCurrencyMillions(setupCost)}).`
       );
@@ -1900,7 +1916,7 @@ export default function App() {
   const handleRepayLoan = (loanId: string) => {
     const target = loans.find((l) => l.id === loanId);
     if (!target) return;
-    if (budgetMillions < target.remainingMillions) {
+    if (budgetMode === 'realistic' && budgetMillions < target.remainingMillions) {
       showToast('Orçamento insuficiente para quitar este empréstimo.');
       return;
     }
@@ -1918,7 +1934,7 @@ export default function App() {
       return;
     }
     const renewCost = Number((activeLines.length * 4.5).toFixed(1));
-    if (budgetMillions < renewCost) {
+    if (budgetMode === 'realistic' && budgetMillions < renewCost) {
       showToast(
         `Orçamento insuficiente (precisa de R$ ${renewCost.toFixed(1)} mi para renovar a frota).`
       );
@@ -1948,7 +1964,7 @@ export default function App() {
   };
 
   const handleApplySuggestedCorridor = (corridor: SuggestedCorridor) => {
-    if (budgetMillions < corridor.estimatedCostMillions) {
+    if (budgetMode === 'realistic' && budgetMillions < corridor.estimatedCostMillions) {
       showToast(
         `Orçamento insuficiente (precisa de ${formatCurrencyMillions(corridor.estimatedCostMillions)}).`
       );
@@ -2371,16 +2387,25 @@ export default function App() {
           >
             <Wallet size={14} className="finance-pill-icon" />
             <div className="finance-pill-values">
-              <span className="stat-val accent">{formatCurrencyMillions(budgetMillions)}</span>
+              <span className={`stat-val ${budgetMillions < 0 ? 'amber' : 'accent'}`}>
+                {formatCurrencyMillions(budgetMillions)}
+              </span>
               {liveStats && liveStats.economy.totalDailyRiders > 0 ? (
                 <span
                   className={`finance-sub ${liveStats.economy.netPerCycleMillions >= 0 ? 'pos' : 'neg'}`}
                 >
                   {liveStats.economy.netPerCycleMillions >= 0 ? '+' : ''}
                   R$ {liveStats.economy.netPerCycleMillions.toFixed(1).replace('.', ',')} mi/ciclo
+                  {budgetMode === 'creative' ? ' • ∞' : ''}
                 </span>
               ) : (
-                <span className="finance-sub">Financeiro</span>
+                <span className="finance-sub">
+                  {budgetMode === 'creative'
+                    ? lang === 'en'
+                      ? 'Creative (∞)'
+                      : 'Criativo (∞)'
+                    : t(lang, 'finance')}
+                </span>
               )}
             </div>
           </button>
@@ -4220,6 +4245,24 @@ export default function App() {
             activeTab={financeTab}
             onTabChange={setFinanceTab}
             budgetMillions={budgetMillions}
+            budgetMode={budgetMode}
+            onChangeBudgetMode={(mode) => {
+              setBudgetMode(mode);
+              try {
+                localStorage.setItem('mcs_metro_budget_mode', mode);
+              } catch {
+                // Ignore storage errors
+              }
+              showToast(
+                mode === 'creative'
+                  ? lang === 'en'
+                    ? 'Creative Mode: unlimited spending (negative budget allowed).'
+                    : 'Modo Criativo ativado: obras sem limite (saldo pode ficar negativo).'
+                  : lang === 'en'
+                    ? 'Realistic Budget Mode enabled.'
+                    : 'Modo de Orçamento Realista ativado.'
+              );
+            }}
             liveStats={liveStats}
             lines={lines}
             stations={stations}

@@ -23,6 +23,7 @@ import {
 } from './poiEngine';
 import {
   INITIAL_YEAR_MINUTES,
+  getModeSeasonalFactor,
   getTimeDemandMultiplier,
   parseYearMinutes,
   type ParsedClock,
@@ -128,7 +129,7 @@ export function computeSimulationSnapshot(
   activeEvent: CityEvent | null = null,
   operatingSchedules: Record<LineMode, ModeOperatingSchedule> = DEFAULT_OPERATING_SCHEDULES
 ): SimulationSnapshot {
-  const clock = parseYearMinutes(yearMinutes);
+  const clock = parseYearMinutes(yearMinutes, city.id);
   const stationsById = new Map<string, Station>();
   for (const s of stations) stationsById.set(s.id, s);
 
@@ -477,22 +478,40 @@ export function computeSimulationSnapshot(
         : activeEvent.demandMultiplier
       : 1.0;
 
-    const dailyRiders = Math.round(
+    const modeSeasonFactor = getModeSeasonalFactor(
+      line.mode,
+      clock.monthIndex,
+      Boolean(clock.holidayName)
+    );
+
+    const trainCapacity = getVehicleCapacity(line);
+    const tripsPerDayPerVehicle = Math.max(
+      4,
+      Math.min(48, Math.round((16 * 60) / Math.max(12, cycleRealMinutes)))
+    );
+    const maxDailyFleetCapacity = Math.round(
+      totalTrains * trainCapacity * tripsPerDayPerVehicle * 1.15
+    );
+
+    const rawDailyRiders = Math.round(
       totalStationDemand *
         networkBonus *
         modeDemandFactor *
+        modeSeasonFactor *
         fareElasticity *
         (multimodalBonusPct > 0 ? integrationDemandFactor : 1) *
         intercityIntFactor *
         eventDemandFactor
     );
+    const dailyRiders = Math.min(maxDailyFleetCapacity, rawDailyRiders);
     totalDailyRiders += dailyRiders;
 
-    // Revenue yield per cycle: when integration is enabled & line is operating
+    // Realistic revenue yield per cycle scaled by riders, capped fare elasticity & fleet capacity
     const transferDiscount =
       tariffConfig.integrationEnabled && multimodalBonusPct > 0 ? 0.84 : 1.0;
+    const effectiveFareForYield = Math.min(28, lineFareBrl);
     const lineRevenue = isOperating
-      ? dailyRiders * (lineFareBrl / 5.0) * 0.00014 * transferDiscount +
+      ? dailyRiders * effectiveFareForYield * 0.0000045 * transferDiscount +
         portAirportRevenueBonus
       : 0;
     totalTicketRevenuePerCycle += lineRevenue;
@@ -511,7 +530,6 @@ export function computeSimulationSnapshot(
       ? Math.max(25, Math.round(((peakHourRiders * avgTripMinutes) / 60) * wave))
       : 0;
 
-    const trainCapacity = getVehicleCapacity(line);
     const totalLineCapacity = totalTrains * trainCapacity;
     const occupancyPct = isOperating
       ? Math.min(140, Math.max(4, Math.round((activeRiders / totalLineCapacity) * 100)))

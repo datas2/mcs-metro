@@ -292,6 +292,7 @@ export interface TransitLine {
 }
 
 export type GameDifficultyMode = 'relaxed' | 'realistic';
+export type BudgetMode = 'realistic' | 'creative';
 
 export interface LoanRecord {
   id: string;
