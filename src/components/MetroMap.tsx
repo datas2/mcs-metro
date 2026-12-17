@@ -29,6 +29,15 @@ import { INITIAL_YEAR_MINUTES, getSimMinutesPerRealSecond, MINUTES_PER_YEAR } fr
 export type MapTool = 'station' | 'connect' | 'select';
 export type BaseMapStyle = 'tracestrack' | 'opentopomap' | 'osm' | 'positron';
 
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 interface MetroMapProps {
   center: [number, number];
   zoom: number;
@@ -499,7 +508,7 @@ export function MetroMap({
           }).addTo(tracksLayer);
 
           topLine.bindTooltip(
-            `<strong>${line.code} — ${line.name}</strong><br/>${from.name} ${arrowSym} ${to.name}<br/>Elevado • ${seg.distanceKm.toFixed(2)} km`,
+            `<strong>${escapeHtml(line.code)} — ${escapeHtml(line.name)}</strong><br/>${escapeHtml(from.name)} ${arrowSym} ${escapeHtml(to.name)}<br/>Elevado • ${seg.distanceKm.toFixed(2)} km`,
             { sticky: true }
           );
           interactiveLine = topLine;
@@ -521,7 +530,7 @@ export function MetroMap({
           }).addTo(tracksLayer);
 
           tunnelLine.bindTooltip(
-            `<strong>${line.code} — ${line.name}</strong><br/>${from.name} ⇄ ${to.name}<br/>Subterrâneo • ${seg.distanceKm.toFixed(2)} km`,
+            `<strong>${escapeHtml(line.code)} — ${escapeHtml(line.name)}</strong><br/>${escapeHtml(from.name)} ⇄ ${escapeHtml(to.name)}<br/>Subterrâneo • ${seg.distanceKm.toFixed(2)} km`,
             { sticky: true }
           );
           interactiveLine = tunnelLine;
@@ -543,7 +552,7 @@ export function MetroMap({
           }).addTo(tracksLayer);
 
           cableLine.bindTooltip(
-            `<strong>${line.code} — ${line.name}</strong><br/>${from.name} ⇄ ${to.name}<br/>Cabo Aéreo (Teleférico) • ${seg.distanceKm.toFixed(2)} km`,
+            `<strong>${escapeHtml(line.code)} — ${escapeHtml(line.name)}</strong><br/>${escapeHtml(from.name)} ⇄ ${escapeHtml(to.name)}<br/>Cabo Aéreo (Teleférico) • ${seg.distanceKm.toFixed(2)} km`,
             { sticky: true }
           );
           interactiveLine = cableLine;
@@ -565,7 +574,7 @@ export function MetroMap({
           }).addTo(tracksLayer);
 
           ferryLine.bindTooltip(
-            `<strong>${line.code} — ${line.name}</strong><br/>${from.name} ⇄ ${to.name}<br/>Hidrovia (Balsa/Barca) • ${seg.distanceKm.toFixed(2)} km`,
+            `<strong>${escapeHtml(line.code)} — ${escapeHtml(line.name)}</strong><br/>${escapeHtml(from.name)} ⇄ ${escapeHtml(to.name)}<br/>Hidrovia (Balsa/Barca) • ${seg.distanceKm.toFixed(2)} km`,
             { sticky: true }
           );
           interactiveLine = ferryLine;
@@ -586,7 +595,7 @@ export function MetroMap({
           }).addTo(tracksLayer);
 
           streetLine.bindTooltip(
-            `<strong>${line.code} — ${line.name}</strong><br/>${from.name} ${arrowSym} ${to.name}<br/>Nível da Rua${isBus ? ' (Sentido Único)' : ''} • ${seg.distanceKm.toFixed(2)} km`,
+            `<strong>${escapeHtml(line.code)} — ${escapeHtml(line.name)}</strong><br/>${escapeHtml(from.name)} ${arrowSym} ${escapeHtml(to.name)}<br/>Nível da Rua${isBus ? ' (Sentido Único)' : ''} • ${seg.distanceKm.toFixed(2)} km`,
             { sticky: true }
           );
           interactiveLine = streetLine;
@@ -642,7 +651,7 @@ export function MetroMap({
       const iconHtml = `
         <div class="station-pin ${isHub ? 'is-hub' : ''} ${isTerminal ? 'is-terminal' : ''} ${isBusStop ? 'is-bus-stop' : ''} ${isPier ? 'is-pier' : ''} ${isRegional ? 'is-regional-station' : ''} ${isOrigin ? 'is-origin' : ''} ${isSelected ? 'is-selected' : ''}" style="--ring-color: ${ringColor}">
           <span class="station-dot">${isTerminal ? 'T' : isBusStop ? 'B' : isPier ? 'A' : isRegional ? 'R' : ''}</span>
-          ${showStationLabels ? `<span class="station-queue-badge" style="display:none">0</span><span class="station-label">${isTerminal ? '⇄ ' : ''}${station.name}${modesTag ? ` · ${modesTag}` : ''}</span>` : ''}
+          ${showStationLabels ? `<span class="station-queue-badge" style="display:none">0</span><span class="station-label">${isTerminal ? '⇄ ' : ''}${escapeHtml(station.name)}${modesTag ? ` · ${escapeHtml(modesTag)}` : ''}</span>` : ''}
         </div>
       `;
 
@@ -666,7 +675,7 @@ export function MetroMap({
 
       const kindLabel = STATION_KIND_SPECS[station.kind ?? 'standard'].label;
       marker.bindTooltip(
-        `<strong>${station.name}</strong><br/>${kindLabel}${modesTag ? ` (${modesTag})` : ''}`,
+        `<strong>${escapeHtml(station.name)}</strong><br/>${escapeHtml(kindLabel)}${modesTag ? ` (${escapeHtml(modesTag)})` : ''}`,
         { direction: 'top', offset: [0, -10] }
       );
 
@@ -984,7 +993,7 @@ export function MetroMap({
             queue && queue.waitingCount > 0
               ? `<br/>${queue.waitingCount} esperando embarque`
               : '';
-          marker.setTooltipContent(`<strong>${st.name}</strong><br/>${kindLabel}${waitText}`);
+          marker.setTooltipContent(`<strong>${escapeHtml(st.name)}</strong><br/>${escapeHtml(kindLabel)}${waitText}`);
         }
 
         const el = marker.getElement();
@@ -1132,7 +1141,7 @@ export function MetroMap({
           const occPct = Math.round(
             (train.passengersOnBoard / Math.max(1, train.capacity)) * 100
           );
-          const infoHtml = `<strong>${train.lineCode} (${modeLabel}) ${dirArrow}</strong><br/>Passageiros: <strong>${train.passengersOnBoard} / ${train.capacity}</strong> (${occPct}%)<br/>Sentido: ${train.terminusName}<br/>${status} • ${elevLabel}`;
+          const infoHtml = `<strong>${escapeHtml(train.lineCode)} (${escapeHtml(modeLabel)}) ${dirArrow}</strong><br/>Passageiros: <strong>${train.passengersOnBoard} / ${train.capacity}</strong> (${occPct}%)<br/>Sentido: ${escapeHtml(train.terminusName)}<br/>${escapeHtml(status)} • ${escapeHtml(elevLabel)}`;
           marker.setTooltipContent(infoHtml);
           marker.setPopupContent(infoHtml);
         }

@@ -16,8 +16,63 @@ const CACHE_DIR = path.join(ROOT_DIR, 'data', 'cache');
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
 const app = express();
 const PORT = Number(process.env.PORT ?? 3001);
-app.use(cors());
-app.use(express.json({ limit: '5mb' }));
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGIN ?? '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+app.use(cors({
+    origin(origin, callback) {
+        if (!origin)
+            return callback(null, true);
+        if (ALLOWED_ORIGINS.length > 0) {
+            return callback(null, ALLOWED_ORIGINS.includes(origin));
+        }
+        if (process.env.NODE_ENV !== 'production') {
+            return callback(null, true);
+        }
+        return callback(null, false);
+    },
+}));
+app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+    next();
+});
+app.use(express.json({ limit: '2mb' }));
+function isValidLatLng(lat, lng) {
+    return (typeof lat === 'number' &&
+        typeof lng === 'number' &&
+        Number.isFinite(lat) &&
+        Number.isFinite(lng) &&
+        lat >= -90 &&
+        lat <= 90 &&
+        lng >= -180 &&
+        lng <= 180);
+}
+const rateBuckets = new Map();
+function checkRateLimit(key, maxRequests, windowMs = 60_000) {
+    if (process.env.NODE_ENV === 'test')
+        return true;
+    const now = Date.now();
+    const entry = rateBuckets.get(key);
+    if (!entry || now > entry.resetAt) {
+        rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+        return true;
+    }
+    if (entry.count >= maxRequests)
+        return false;
+    entry.count += 1;
+    return true;
+}
+function serverSavesEnabled() {
+    if (process.env.ENABLE_SERVER_SAVES === 'true')
+        return true;
+    return process.env.NODE_ENV !== 'production';
+}
 async function ensureSavesDir() {
     await fs.mkdir(SAVES_DIR, { recursive: true });
 }
@@ -31,15 +86,25 @@ app.get('/api/cities', (_req, res) => {
     res.json({ cities: CITY_PRESETS });
 });
 app.post('/api/pois/station', async (req, res) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkRateLimit(`poi:${clientIp}`, 60)) {
+        res.status(429).json({ error: 'Rate limit exceeded. Try again shortly.' });
+        return;
+    }
     const body = req.body;
-    if (typeof body?.lat !== 'number' || typeof body?.lng !== 'number') {
+    if (!isValidLatLng(body?.lat, body?.lng)) {
         res.status(400).json({ error: 'Invalid coordinates.' });
         return;
     }
-    const summary = await fetchStationPoiSummary(body.lat, body.lng, CACHE_DIR);
+    const summary = await fetchStationPoiSummary(Number(body.lat), Number(body.lng), CACHE_DIR);
     res.json({ poiProfile: summary });
 });
 app.get('/api/cities/search', async (req, res) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkRateLimit(`search:${clientIp}`, 25)) {
+        res.status(429).json({ error: 'Rate limit exceeded. Try again shortly.' });
+        return;
+    }
     const q = String(req.query.q ?? '').trim();
     if (q.length < 2) {
         res.json({ results: [] });
@@ -85,12 +150,19 @@ app.get('/api/cities/search', async (req, res) => {
     }
 });
 app.post('/api/cities/custom', async (req, res) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkRateLimit(`custom:${clientIp}`, 20)) {
+        res.status(429).json({ error: 'Rate limit exceeded. Try again shortly.' });
+        return;
+    }
     const body = req.body;
-    if (!body?.name || typeof body.lat !== 'number' || typeof body.lng !== 'number') {
+    if (!body?.name || !isValidLatLng(body.lat, body.lng)) {
         res.status(400).json({ error: 'Name, latitude, and longitude are required.' });
         return;
     }
-    const { name, lat, lng } = body;
+    const name = body.name;
+    const lat = Number(body.lat);
+    const lng = Number(body.lng);
     const state = body.state || 'OSM';
     const poles = [
         {
@@ -206,6 +278,10 @@ app.post('/api/cities/custom', async (req, res) => {
     res.json({ city: preset });
 });
 app.get('/api/saves', async (_req, res) => {
+    if (!serverSavesEnabled()) {
+        res.json({ saves: [] });
+        return;
+    }
     try {
         await ensureSavesDir();
         const files = await fs.readdir(SAVES_DIR);
@@ -230,6 +306,10 @@ app.get('/api/saves', async (_req, res) => {
     }
 });
 app.post('/api/saves', async (req, res) => {
+    if (!serverSavesEnabled()) {
+        res.status(403).json({ error: 'Server saves are disabled in production; use IndexedDB.' });
+        return;
+    }
     try {
         await ensureSavesDir();
         const body = req.body;
@@ -265,6 +345,10 @@ app.post('/api/saves', async (req, res) => {
     }
 });
 app.delete('/api/saves/:id', async (req, res) => {
+    if (!serverSavesEnabled()) {
+        res.status(403).json({ error: 'Server saves are disabled in production; use IndexedDB.' });
+        return;
+    }
     try {
         await ensureSavesDir();
         const safeId = sanitizeId(req.params.id);

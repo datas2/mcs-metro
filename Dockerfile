@@ -26,7 +26,9 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/dist-server ./dist-server
 
-RUN mkdir -p /app/data/cache /app/data/saves
+RUN mkdir -p /app/data/cache /app/data/saves && chown -R node:node /app
+
+USER node
 
 EXPOSE 8080
 

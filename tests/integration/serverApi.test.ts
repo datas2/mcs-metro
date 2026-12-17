@@ -6,6 +6,7 @@ import { app } from '../../server/index';
 
 interface MockResponse {
   status: number;
+  headers: Record<string, string | string[] | number | undefined>;
   body: unknown;
 }
 
@@ -49,7 +50,7 @@ function invokeApp(
       } catch {
         // Keep raw text if not JSON
       }
-      resolve({ status: res.statusCode, body: parsed });
+      resolve({ status: res.statusCode, headers: res.getHeaders(), body: parsed });
       return origEnd(chunk as never, ...(rest as [never]));
     }) as typeof res.end;
 
@@ -69,15 +70,17 @@ function invokeApp(
 }
 
 describe('Express Server API Integration', () => {
-  it('returns preset cities from GET /api/cities', async () => {
+  it('returns preset cities and security headers from GET /api/cities', async () => {
     const res = await invokeApp('GET', '/api/cities');
     assert.equal(res.status, 200);
+    assert.equal(res.headers['x-content-type-options'], 'nosniff');
+    assert.equal(res.headers['x-frame-options'], 'DENY');
     const data = res.body as { cities: Array<{ id: string; name: string }> };
     assert.ok(Array.isArray(data.cities) && data.cities.length >= 3);
     assert.ok(data.cities.some((c) => c.id === 'campinas'));
   });
 
-  it('validates invalid coordinates on POST /api/pois/station', async () => {
+  it('validates invalid and out-of-range coordinates on POST /api/pois/station', async () => {
     const res = await invokeApp('POST', '/api/pois/station', {
       lat: 'bad',
       lng: null,
@@ -85,6 +88,12 @@ describe('Express Server API Integration', () => {
     assert.equal(res.status, 400);
     const data = res.body as { error: string };
     assert.equal(data.error, 'Invalid coordinates.');
+
+    const outOfRange = await invokeApp('POST', '/api/pois/station', {
+      lat: 999,
+      lng: -47.06,
+    });
+    assert.equal(outOfRange.status, 400);
   });
 
   it('validates missing fields on POST /api/cities/custom', async () => {
