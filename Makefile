@@ -1,7 +1,13 @@
-.PHONY: help install dev chrome edge browser prod prod-chrome prod-edge test check typecheck build clean
+.PHONY: help install dev chrome edge browser prod prod-chrome prod-edge test check typecheck build docker-build deploy-cloudrun clean
 
 DEV_URL := http://localhost:5173
 PROD_URL := http://localhost:3001
+
+CLOUDRUN_SERVICE ?= mcs-metro
+CLOUDRUN_REGION ?= us-central1
+AR_REPO ?= mcs-metro
+GCP_PROJECT ?= $(shell gcloud config get-value project 2>/dev/null)
+AR_IMAGE = $(CLOUDRUN_REGION)-docker.pkg.dev/$(GCP_PROJECT)/$(AR_REPO)/$(CLOUDRUN_SERVICE):latest
 
 help: ## Show available commands
 	@echo "MCS Metro — Development Commands"
@@ -74,6 +80,23 @@ prod-chrome: build ## Start production server and open in Google Chrome
 prod-edge: build ## Start production server and open in Microsoft Edge
 	@(sleep 1.5 && open -a "Microsoft Edge" $(PROD_URL)) & \
 	npm start
+
+docker-build: ## Build production Docker image locally
+	docker build -t $(CLOUDRUN_SERVICE) .
+
+deploy-cloudrun: ## Build to Artifact Registry and deploy to Cloud Run (us-central1, min-instances=0, 512Mi)
+	@test -n "$(GCP_PROJECT)" || (echo "Error: set GCP_PROJECT or run 'gcloud config set project <ID>'" && exit 1)
+	gcloud artifacts repositories create $(AR_REPO) --repository-format=docker --location=$(CLOUDRUN_REGION) 2>/dev/null || true
+	gcloud builds submit --tag $(AR_IMAGE) .
+	gcloud run deploy $(CLOUDRUN_SERVICE) \
+		--image $(AR_IMAGE) \
+		--region $(CLOUDRUN_REGION) \
+		--allow-unauthenticated \
+		--min-instances 0 \
+		--memory 512Mi \
+		--cpu 1 \
+		--concurrency 80 \
+		--port 8080
 
 clean: ## Remove build artifacts
 	rm -rf dist dist-server

@@ -1,0 +1,9 @@
+node_modules
+dist
+dist-server
+data
+tests
+.git
+.github
+*.tar.gz
+.DS_Store
