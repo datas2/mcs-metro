@@ -435,6 +435,17 @@ export function MetroMap({
       }
     }
 
+    // Track rendered segment polylines per station for live slide updates during drag
+    type SegmentPolyBinding = {
+      polys: L.Polyline[];
+      fromId: string;
+      toId: string;
+      waypoints: Array<[number, number]>;
+      perpLat: number;
+      perpLng: number;
+    };
+    const segmentBindingsByStation = new Map<string, SegmentPolyBinding[]>();
+
     // Draw all line segments
     for (const line of lines) {
       const isBus = line.mode === 'bus' || Boolean(line.isUnidirectional);
@@ -482,23 +493,28 @@ export function MetroMap({
         ];
 
         let interactiveLine: L.Polyline | null = null;
+        const segPolys: L.Polyline[] = [];
 
         // Visual differentiation by elevation
         if (seg.elevation === 'elevated') {
           // Viaduct shadow/structure underneath
-          L.polyline(latlngs, {
-            color: '#0f172a',
-            weight: 10,
-            opacity: 0.45,
-            lineCap: 'round',
-          }).addTo(tracksLayer);
+          segPolys.push(
+            L.polyline(latlngs, {
+              color: '#0f172a',
+              weight: 10,
+              opacity: 0.45,
+              lineCap: 'round',
+            }).addTo(tracksLayer)
+          );
 
-          L.polyline(latlngs, {
-            color: '#e2e8f0',
-            weight: 7,
-            opacity: 0.8,
-            lineCap: 'round',
-          }).addTo(tracksLayer);
+          segPolys.push(
+            L.polyline(latlngs, {
+              color: '#e2e8f0',
+              weight: 7,
+              opacity: 0.8,
+              lineCap: 'round',
+            }).addTo(tracksLayer)
+          );
 
           const topLine = L.polyline(latlngs, {
             color: line.color,
@@ -506,6 +522,7 @@ export function MetroMap({
             opacity: 0.95,
             lineCap: 'round',
           }).addTo(tracksLayer);
+          segPolys.push(topLine);
 
           topLine.bindTooltip(
             `<strong>${escapeHtml(line.code)} — ${escapeHtml(line.name)}</strong><br/>${escapeHtml(from.name)} ${arrowSym} ${escapeHtml(to.name)}<br/>Elevado • ${seg.distanceKm.toFixed(2)} km`,
@@ -514,12 +531,14 @@ export function MetroMap({
           interactiveLine = topLine;
         } else if (seg.elevation === 'underground') {
           // Tunnel casing + dashed colored line
-          L.polyline(latlngs, {
-            color: '#0f172a',
-            weight: 7,
-            opacity: 0.28,
-            lineCap: 'round',
-          }).addTo(tracksLayer);
+          segPolys.push(
+            L.polyline(latlngs, {
+              color: '#0f172a',
+              weight: 7,
+              opacity: 0.28,
+              lineCap: 'round',
+            }).addTo(tracksLayer)
+          );
 
           const tunnelLine = L.polyline(latlngs, {
             color: line.color,
@@ -528,6 +547,7 @@ export function MetroMap({
             dashArray: '10, 7',
             lineCap: 'butt',
           }).addTo(tracksLayer);
+          segPolys.push(tunnelLine);
 
           tunnelLine.bindTooltip(
             `<strong>${escapeHtml(line.code)} — ${escapeHtml(line.name)}</strong><br/>${escapeHtml(from.name)} ⇄ ${escapeHtml(to.name)}<br/>Subterrâneo • ${seg.distanceKm.toFixed(2)} km`,
@@ -536,12 +556,14 @@ export function MetroMap({
           interactiveLine = tunnelLine;
         } else if (seg.elevation === 'aerial') {
           // Cable car: taut cable + periodic dashed highlight
-          L.polyline(latlngs, {
-            color: '#0f172a',
-            weight: 5,
-            opacity: 0.45,
-            lineCap: 'round',
-          }).addTo(tracksLayer);
+          segPolys.push(
+            L.polyline(latlngs, {
+              color: '#0f172a',
+              weight: 5,
+              opacity: 0.45,
+              lineCap: 'round',
+            }).addTo(tracksLayer)
+          );
 
           const cableLine = L.polyline(latlngs, {
             color: line.color,
@@ -550,6 +572,7 @@ export function MetroMap({
             dashArray: '4, 6',
             lineCap: 'round',
           }).addTo(tracksLayer);
+          segPolys.push(cableLine);
 
           cableLine.bindTooltip(
             `<strong>${escapeHtml(line.code)} — ${escapeHtml(line.name)}</strong><br/>${escapeHtml(from.name)} ⇄ ${escapeHtml(to.name)}<br/>Cabo Aéreo (Teleférico) • ${seg.distanceKm.toFixed(2)} km`,
@@ -558,12 +581,14 @@ export function MetroMap({
           interactiveLine = cableLine;
         } else if (seg.elevation === 'waterway') {
           // Waterway / Ferry: deep aqua wake + dashed maritime route
-          L.polyline(latlngs, {
-            color: '#0e7490',
-            weight: 7,
-            opacity: 0.35,
-            lineCap: 'round',
-          }).addTo(tracksLayer);
+          segPolys.push(
+            L.polyline(latlngs, {
+              color: '#0e7490',
+              weight: 7,
+              opacity: 0.35,
+              lineCap: 'round',
+            }).addTo(tracksLayer)
+          );
 
           const ferryLine = L.polyline(latlngs, {
             color: line.color,
@@ -572,6 +597,7 @@ export function MetroMap({
             dashArray: '8, 8',
             lineCap: 'round',
           }).addTo(tracksLayer);
+          segPolys.push(ferryLine);
 
           ferryLine.bindTooltip(
             `<strong>${escapeHtml(line.code)} — ${escapeHtml(line.name)}</strong><br/>${escapeHtml(from.name)} ⇄ ${escapeHtml(to.name)}<br/>Hidrovia (Balsa/Barca) • ${seg.distanceKm.toFixed(2)} km`,
@@ -580,12 +606,14 @@ export function MetroMap({
           interactiveLine = ferryLine;
         } else {
           // Street level
-          L.polyline(latlngs, {
-            color: '#ffffff',
-            weight: 7,
-            opacity: 0.75,
-            lineCap: 'round',
-          }).addTo(tracksLayer);
+          segPolys.push(
+            L.polyline(latlngs, {
+              color: '#ffffff',
+              weight: 7,
+              opacity: 0.75,
+              lineCap: 'round',
+            }).addTo(tracksLayer)
+          );
 
           const streetLine = L.polyline(latlngs, {
             color: line.color,
@@ -593,6 +621,7 @@ export function MetroMap({
             opacity: 0.95,
             lineCap: 'round',
           }).addTo(tracksLayer);
+          segPolys.push(streetLine);
 
           streetLine.bindTooltip(
             `<strong>${escapeHtml(line.code)} — ${escapeHtml(line.name)}</strong><br/>${escapeHtml(from.name)} ${arrowSym} ${escapeHtml(to.name)}<br/>Nível da Rua${isBus ? ' (Sentido Único)' : ''} • ${seg.distanceKm.toFixed(2)} km`,
@@ -600,6 +629,21 @@ export function MetroMap({
           );
           interactiveLine = streetLine;
         }
+
+        const segBinding: SegmentPolyBinding = {
+          polys: segPolys,
+          fromId: seg.fromStationId,
+          toId: seg.toStationId,
+          waypoints: seg.waypoints ?? [],
+          perpLat,
+          perpLng,
+        };
+        const fromBindings = segmentBindingsByStation.get(seg.fromStationId) ?? [];
+        fromBindings.push(segBinding);
+        segmentBindingsByStation.set(seg.fromStationId, fromBindings);
+        const toBindings = segmentBindingsByStation.get(seg.toStationId) ?? [];
+        toBindings.push(segBinding);
+        segmentBindingsByStation.set(seg.toStationId, toBindings);
 
         if (interactiveLine) {
           interactiveLine.on('click', (e: L.LeafletMouseEvent) => {
@@ -655,6 +699,9 @@ export function MetroMap({
         </div>
       `;
 
+      const isStationDraggable =
+        tool === 'select' || tool === 'connect' || tool === 'station';
+
       const marker = L.marker([station.lat, station.lng], {
         icon: L.divIcon({
           className: 'station-div-icon',
@@ -662,11 +709,44 @@ export function MetroMap({
           iconSize: [24, 24],
           iconAnchor: [12, 12],
         }),
-        draggable: tool === 'select',
+        draggable: isStationDraggable,
         zIndexOffset: isOrigin || isSelected ? 600 : 300,
       });
 
-      if (tool === 'select') {
+      if (isStationDraggable) {
+        marker.on('dragstart', () => {
+          previewLayer.clearLayers();
+        });
+
+        marker.on('drag', () => {
+          const pos = marker.getLatLng();
+          const bindings = segmentBindingsByStation.get(station.id);
+          if (!bindings) return;
+          for (const b of bindings) {
+            const fromSt = stationsById.get(b.fromId);
+            const toSt = stationsById.get(b.toId);
+            if (!fromSt || !toSt) continue;
+            const fromCoord: [number, number] =
+              b.fromId === station.id
+                ? [pos.lat + b.perpLat, pos.lng + b.perpLng]
+                : [fromSt.lat + b.perpLat, fromSt.lng + b.perpLng];
+            const toCoord: [number, number] =
+              b.toId === station.id
+                ? [pos.lat + b.perpLat, pos.lng + b.perpLng]
+                : [toSt.lat + b.perpLat, toSt.lng + b.perpLng];
+            const nextLatLngs: L.LatLngExpression[] = [
+              fromCoord,
+              ...b.waypoints.map(
+                ([wLat, wLng]) => [wLat + b.perpLat, wLng + b.perpLng] as [number, number]
+              ),
+              toCoord,
+            ];
+            for (const poly of b.polys) {
+              poly.setLatLngs(nextLatLngs);
+            }
+          }
+        });
+
         marker.on('dragend', () => {
           const pos = marker.getLatLng();
           propsRef.current.onMoveStation?.(station.id, pos.lat, pos.lng);

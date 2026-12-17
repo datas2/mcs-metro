@@ -17,6 +17,7 @@ import {
   MapPin,
   MousePointer,
   Pause,
+  Pencil,
   Play,
   Plus,
   RotateCcw,
@@ -284,6 +285,15 @@ export default function App() {
   const [resumeCandidate, setResumeCandidate] = useState<AutosaveRecord | null>(null);
   const [showSaveDownloadPrompt, setShowSaveDownloadPrompt] = useState<boolean>(false);
   const [showResetConfirm, setShowResetConfirm] = useState<boolean>(false);
+  const [showBackupReminder, setShowBackupReminder] = useState<boolean>(false);
+  const lastBackupAtRef = useRef<number>((() => {
+    try {
+      const saved = Number(localStorage.getItem('mcs_metro_last_backup_at'));
+      return Number.isFinite(saved) && saved > 0 ? saved : Date.now();
+    } catch {
+      return Date.now();
+    }
+  })());
   const [followStreets, setFollowStreets] = useState<boolean>(true);
   const [pendingWaypoints, setPendingWaypoints] = useState<Array<[number, number]>>([]);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => isSoundEnabled());
@@ -356,6 +366,10 @@ export default function App() {
 
   // Station rename input
   const [renameValue, setRenameValue] = useState('');
+  // Line rename inputs
+  const [editingLineId, setEditingLineId] = useState<string | null>(null);
+  const [editLineName, setEditLineName] = useState('');
+  const [editLineCode, setEditLineCode] = useState('');
 
   // Custom city search (Nominatim + Overpass)
   const [citySearchQuery, setCitySearchQuery] = useState('');
@@ -477,6 +491,21 @@ export default function App() {
     if (resumeCandidate) return;
     saveUndoHistoryToDb(undoStack, redoStack).catch(() => undefined);
   }, [resumeCandidate, undoStack, redoStack]);
+
+  // Smart non-intrusive local backup reminder every 15 minutes when player has built a network
+  useEffect(() => {
+    const BACKUP_INTERVAL_MS = 15 * 60 * 1000;
+    const timer = setInterval(() => {
+      if (photoMode || showBackupReminder) return;
+      const hasSignificantNetwork =
+        stations.length >= 5 || lines.some((l) => l.segments.length >= 2);
+      if (!hasSignificantNetwork) return;
+      if (Date.now() - lastBackupAtRef.current >= BACKUP_INTERVAL_MS) {
+        setShowBackupReminder(true);
+      }
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, [photoMode, showBackupReminder, stations.length, lines]);
 
   const activeLine = useMemo(
     () => lines.find((l) => l.id === activeLineId) ?? null,
@@ -1763,11 +1792,54 @@ export default function App() {
   );
 
   const handleRenameStation = () => {
-    if (!selectedStationId || !renameValue.trim()) return;
-    setStations((prev) =>
-      prev.map((s) => (s.id === selectedStationId ? { ...s, name: renameValue.trim() } : s))
+    const nextName = renameValue.trim();
+    if (!selectedStationId || !nextName) return;
+    const current = stations.find((s) => s.id === selectedStationId);
+    if (!current || current.name === nextName) return;
+    pushUndoSnapshot(
+      lang === 'en' ? `Rename ${current.name}` : `Renomear ${current.name}`
     );
-    showToast('Nome da estação atualizado.');
+    setStations((prev) =>
+      prev.map((s) => (s.id === selectedStationId ? { ...s, name: nextName } : s))
+    );
+    showToast(
+      lang === 'en' ? 'Station/stop name updated.' : 'Nome da estação/ponto atualizado.'
+    );
+  };
+
+  const handleStartEditLine = (line: TransitLine) => {
+    if (editingLineId === line.id) {
+      setEditingLineId(null);
+      return;
+    }
+    setEditingLineId(line.id);
+    setEditLineName(line.name);
+    setEditLineCode(line.code);
+  };
+
+  const handleRenameLine = (lineId: string) => {
+    const nextName = editLineName.trim();
+    const nextCode = editLineCode.trim().toUpperCase();
+    if (!nextName) return;
+    const current = lines.find((l) => l.id === lineId);
+    if (!current) return;
+    const resolvedCode = nextCode || current.code;
+    if (current.name === nextName && current.code === resolvedCode) {
+      setEditingLineId(null);
+      return;
+    }
+    pushUndoSnapshot(
+      lang === 'en' ? `Rename line ${current.name}` : `Renomear linha ${current.name}`
+    );
+    setLines((prev) =>
+      prev.map((l) =>
+        l.id === lineId ? { ...l, name: nextName, code: resolvedCode } : l
+      )
+    );
+    setEditingLineId(null);
+    showToast(
+      lang === 'en' ? 'Line updated.' : 'Nome/código da linha atualizado.'
+    );
   };
 
   const handleDeleteStation = (stationId: string) => {
@@ -2485,7 +2557,18 @@ export default function App() {
     });
     const slug = currentCity.id.replace(/[^a-z0-9-_]/gi, '-');
     downloadTextFile(`${slug}.mcsmetro.json`, content, 'application/json');
-    showToast('Jogo exportado em .mcsmetro.json!');
+    lastBackupAtRef.current = Date.now();
+    try {
+      localStorage.setItem('mcs_metro_last_backup_at', String(lastBackupAtRef.current));
+    } catch {
+      // Ignore storage errors
+    }
+    setShowBackupReminder(false);
+    showToast(
+      lang === 'en'
+        ? 'Backup exported as .mcsmetro.json!'
+        : 'Backup exportado em .mcsmetro.json!'
+    );
   };
 
   const handleExportGeoJson = () => {
@@ -2854,6 +2937,34 @@ export default function App() {
           </a>
         </div>
       </header>
+      )}
+
+      {/* Non-intrusive local backup reminder (every 15m of active building) */}
+      {!photoMode && showBackupReminder && (
+        <div className="tile-warning-banner">
+          <span>
+            {lang === 'en'
+              ? 'Saves live in your browser (IndexedDB). Download a local .json backup to keep your network safe!'
+              : 'Seus mapas ficam no navegador (IndexedDB). Baixe um backup .json no seu computador para não perder seu progresso!'}
+          </span>
+          <div className="tile-warning-actions">
+            <button
+              className="btn btn-primary btn-xs"
+              onClick={handleExportGameJson}
+            >
+              <Download size={12} /> {lang === 'en' ? 'Download Backup' : 'Baixar Backup (.json)'}
+            </button>
+            <button
+              className="btn btn-ghost btn-xs"
+              onClick={() => {
+                lastBackupAtRef.current = Date.now();
+                setShowBackupReminder(false);
+              }}
+            >
+              {lang === 'en' ? 'Remind later' : 'Lembrar depois'}
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Tile warning banner if Tracestrack needs API key */}
@@ -3472,10 +3583,28 @@ export default function App() {
                       </div>
                     </div>
                     <div className="line-card-btns">
+                      <button
+                        className="btn-icon-only"
+                        title={
+                          lang === 'en'
+                            ? 'Edit line name and code'
+                            : 'Editar nome e código da linha'
+                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleStartEditLine(line);
+                        }}
+                      >
+                        <Pencil size={14} />
+                      </button>
                       {line.segments.length > 0 && (
                         <button
                           className="btn-icon-only"
-                          title="Desfazer último trecho"
+                          title={
+                            lang === 'en'
+                              ? 'Undo last segment'
+                              : 'Desfazer último trecho'
+                          }
                           onClick={(e) => {
                             e.stopPropagation();
                             handleUndoLastSegment(line.id);
@@ -3486,7 +3615,7 @@ export default function App() {
                       )}
                       <button
                         className="btn-icon-only danger"
-                        title="Excluir linha"
+                        title={lang === 'en' ? 'Delete line' : 'Excluir linha'}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleDeleteLine(line.id);
@@ -3496,6 +3625,59 @@ export default function App() {
                       </button>
                     </div>
                   </div>
+
+                  {editingLineId === line.id && (
+                    <div
+                      className="station-edit-box"
+                      style={{ marginBottom: 8 }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <input
+                          type="text"
+                          className="text-input"
+                          style={{ width: 68, textTransform: 'uppercase' }}
+                          maxLength={6}
+                          value={editLineCode}
+                          placeholder={lang === 'en' ? 'Code' : 'Cód.'}
+                          onChange={(e) => setEditLineCode(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleRenameLine(line.id);
+                            if (e.key === 'Escape') setEditingLineId(null);
+                          }}
+                        />
+                        <input
+                          type="text"
+                          className="text-input"
+                          style={{ flex: 1 }}
+                          value={editLineName}
+                          placeholder={
+                            lang === 'en' ? 'Line name' : 'Nome da linha'
+                          }
+                          onChange={(e) => setEditLineName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleRenameLine(line.id);
+                            if (e.key === 'Escape') setEditingLineId(null);
+                          }}
+                          autoFocus
+                        />
+                      </div>
+                      <div className="edit-actions">
+                        <button
+                          className="btn btn-xs btn-primary"
+                          onClick={() => handleRenameLine(line.id)}
+                        >
+                          {lang === 'en' ? 'Save' : 'Salvar'}
+                        </button>
+                        <button
+                          className="btn btn-xs"
+                          onClick={() => setEditingLineId(null)}
+                        >
+                          {lang === 'en' ? 'Cancel' : 'Cancelar'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {firstSt && lastSt ? (
                     <>
