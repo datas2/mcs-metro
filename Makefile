@@ -1,4 +1,4 @@
-.PHONY: help install dev chrome edge browser prod prod-chrome prod-edge test check typecheck build docker-build deploy-cloudrun clean
+.PHONY: help install dev chrome edge browser prod prod-chrome prod-edge test check typecheck build docker-build deploy-cloudrun clean-ar clean
 
 DEV_URL := http://localhost:5173
 PROD_URL := http://localhost:3001
@@ -84,7 +84,7 @@ prod-edge: build ## Start production server and open in Microsoft Edge
 docker-build: ## Build production Docker image locally
 	docker build -t $(CLOUDRUN_SERVICE) .
 
-deploy-cloudrun: ## Build to Artifact Registry and deploy to Cloud Run (us-central1, min-instances=0, 512Mi)
+deploy-cloudrun: ## Build to Artifact Registry and deploy to Cloud Run (us-central1, min=0, max=3, 512Mi)
 	@test -n "$(GCP_PROJECT)" || (echo "Error: set GCP_PROJECT or run 'gcloud config set project <ID>'" && exit 1)
 	gcloud artifacts repositories create $(AR_REPO) --repository-format=docker --location=$(CLOUDRUN_REGION) 2>/dev/null || true
 	gcloud builds submit --tag $(AR_IMAGE) .
@@ -93,10 +93,21 @@ deploy-cloudrun: ## Build to Artifact Registry and deploy to Cloud Run (us-centr
 		--region $(CLOUDRUN_REGION) \
 		--allow-unauthenticated \
 		--min-instances 0 \
+		--max-instances 3 \
+		--timeout 30s \
 		--memory 512Mi \
 		--cpu 1 \
 		--concurrency 80 \
 		--port 8080
+
+clean-ar: ## Keep only the 3 most recent Docker images in Artifact Registry
+	@test -n "$(GCP_PROJECT)" || (echo "Error: set GCP_PROJECT or run 'gcloud config set project <ID>'" && exit 1)
+	@printf '%s\n' '[{"name":"keep-last-3","action":{"type":"Keep"},"mostRecentVersions":{"keepCount":3}}]' > /tmp/mcs-metro-ar-policy.json
+	gcloud artifacts repositories set-cleanup-policies $(AR_REPO) \
+		--project=$(GCP_PROJECT) \
+		--location=$(CLOUDRUN_REGION) \
+		--policy=/tmp/mcs-metro-ar-policy.json
+	@rm -f /tmp/mcs-metro-ar-policy.json
 
 clean: ## Remove build artifacts
 	rm -rf dist dist-server
