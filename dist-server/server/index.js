@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CITY_PRESETS } from './cities.js';
-import { fetchStationPoiSummary, pruneExpiredPoiCache } from './poiService.js';
+import { POI_CACHE_CLEANUP_INTERVAL_MS, fetchStationPoiSummary, pruneExpiredMemoryPoiCache, pruneExpiredPoiCache, } from './poiService.js';
 import { calculateCityBudgetMillions, } from '../shared/types.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -22,24 +22,47 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGIN ?? '')
     .split(',')
     .map((o) => o.trim())
     .filter(Boolean);
-app.use(cors({
-    origin(origin, callback) {
-        if (!origin)
-            return callback(null, true);
-        if (ALLOWED_ORIGINS.length > 0) {
-            return callback(null, ALLOWED_ORIGINS.includes(origin));
+app.use(cors((req, callback) => {
+    const origin = req.header('origin');
+    if (!origin) {
+        return callback(null, { origin: true });
+    }
+    if (ALLOWED_ORIGINS.length > 0) {
+        return callback(null, { origin: ALLOWED_ORIGINS.includes(origin) });
+    }
+    if (process.env.NODE_ENV !== 'production') {
+        return callback(null, { origin: true });
+    }
+    // Allow same-origin requests in production (e.g. Cloud Run default URL)
+    const reqHost = req.header('x-forwarded-host') || req.header('host');
+    try {
+        const originHost = new URL(origin).host;
+        if (reqHost && originHost === reqHost) {
+            return callback(null, { origin: true });
         }
-        if (process.env.NODE_ENV !== 'production') {
-            return callback(null, true);
-        }
-        return callback(null, false);
-    },
+    }
+    catch {
+        // Invalid Origin header
+    }
+    return callback(null, { origin: false });
 }));
+const CSP_DIRECTIVES = [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com data:",
+    "img-src 'self' data: blob: https://*.openstreetmap.org https://*.tile.opentopomap.org https://*.basemaps.cartocdn.com https://tile.tracestrack.com https://img.buymeacoffee.com",
+    "connect-src 'self' https://router.project-osrm.org https://*.openstreetmap.org https://*.basemaps.cartocdn.com",
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+].join('; ');
 app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+    res.setHeader('Content-Security-Policy', CSP_DIRECTIVES);
     next();
 });
 app.use(express.json({ limit: '2mb' }));
@@ -54,9 +77,23 @@ function isValidLatLng(lat, lng) {
         lng <= 180);
 }
 const rateBuckets = new Map();
+function pruneExpiredRateBuckets() {
+    const now = Date.now();
+    let removed = 0;
+    for (const [key, entry] of rateBuckets.entries()) {
+        if (now > entry.resetAt) {
+            rateBuckets.delete(key);
+            removed += 1;
+        }
+    }
+    return removed;
+}
 function checkRateLimit(key, maxRequests, windowMs = 60_000) {
     if (process.env.NODE_ENV === 'test')
         return true;
+    if (rateBuckets.size > 5000) {
+        pruneExpiredRateBuckets();
+    }
     const now = Date.now();
     const entry = rateBuckets.get(key);
     if (!entry || now > entry.resetAt) {
@@ -377,7 +414,14 @@ if (process.env.NODE_ENV === 'production') {
 }
 export { app };
 if (process.env.NODE_ENV !== 'test') {
-    pruneExpiredPoiCache(CACHE_DIR).catch(() => undefined);
+    const runPeriodicCacheCleanup = () => {
+        pruneExpiredPoiCache(CACHE_DIR).catch(() => undefined);
+        pruneExpiredMemoryPoiCache();
+        pruneExpiredRateBuckets();
+    };
+    runPeriodicCacheCleanup();
+    const cleanupTimer = setInterval(runPeriodicCacheCleanup, POI_CACHE_CLEANUP_INTERVAL_MS);
+    cleanupTimer.unref();
     app.listen(PORT, () => {
         console.log(`[mcs-metro] Node.js server listening on http://localhost:${PORT}`);
     });

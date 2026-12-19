@@ -1,7 +1,22 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 export const POI_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+export const POI_CACHE_CLEANUP_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 const memoryCache = new Map();
+/**
+ * Deletes expired in-memory POI cache entries (older than ttlMs).
+ */
+export function pruneExpiredMemoryPoiCache(ttlMs = POI_CACHE_TTL_MS) {
+    const now = Date.now();
+    let removed = 0;
+    for (const [key, entry] of memoryCache.entries()) {
+        if (now - entry.cachedAt > ttlMs) {
+            memoryCache.delete(key);
+            removed += 1;
+        }
+    }
+    return removed;
+}
 /**
  * Deletes expired POI cache files (older than ttlMs) from cacheDir.
  */
