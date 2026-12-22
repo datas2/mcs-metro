@@ -95,6 +95,7 @@ import { getSegmentPoiCostFactor } from './utils/poiEngine';
 import {
   CITY_EVENT_CATALOG,
   evaluateCityGoals,
+  getLocalizedEventText,
   type CityEvent,
   type CityEventType,
 } from './utils/eventsAndGoals';
@@ -119,7 +120,11 @@ import {
 } from './utils/browserDb';
 import {
   detectInitialLanguage,
+  getBusTypeLabel,
+  getElevationLabel,
+  getIntercityTierLabel,
   getModeLabel,
+  getStationKindLabel,
   persistLanguage,
   t,
   type Language,
@@ -146,11 +151,15 @@ import {
   INITIAL_YEAR_MINUTES,
   MINUTES_PER_DAY,
   MONTHS_SHORT,
+  MONTHS_SHORT_EN,
   WEEKDAYS_FULL,
+  WEEKDAYS_FULL_EN,
   WEEKDAYS_SHORT,
+  WEEKDAYS_SHORT_EN,
   compute24hDemandProfile,
   computeWeeklyDemandProfile,
   getDayOfYearForMonthDay,
+  getMonthShort,
   parseYearMinutes,
 } from './utils/timeDemand';
 
@@ -622,7 +631,7 @@ export default function App() {
               id: `month-${Date.now()}`,
               timeLabel:
                 lang === 'en'
-                  ? `Month Close (${MONTHS_SHORT[prevMonth]})`
+                  ? `Month Close (${getMonthShort(prevMonth, 'en')})`
                   : `Fechamento (${MONTHS_SHORT[prevMonth]})`,
               netMillions: monthlyBonus,
               revenueMillions: monthlyBonus,
@@ -632,7 +641,7 @@ export default function App() {
           ]);
           showToast(
             lang === 'en'
-              ? `Month close (${MONTHS_SHORT[prevMonth]}): +R$ ${monthlyBonus.toFixed(1)}M bonus!`
+              ? `Month close (${getMonthShort(prevMonth, 'en')}): +R$ ${monthlyBonus.toFixed(1)}M bonus!`
               : `Fechamento de ${MONTHS_SHORT[prevMonth]}: +R$ ${monthlyBonus.toFixed(1).replace('.', ',')} mi no orçamento!`
           );
         }
@@ -667,9 +676,18 @@ export default function App() {
         targetLng,
         targetLabel,
       });
+      const evText = getLocalizedEventText(base, lang);
       playCrisisSound(soundEnabled);
       showToast(
-        `${base.severity === 'crisis' ? '⚠️ Crise' : '⚡ Evento'}: ${base.title} (${targetLabel})`
+        `${
+          base.severity === 'crisis'
+            ? lang === 'en'
+              ? '⚠️ Crisis'
+              : '⚠️ Crise'
+            : lang === 'en'
+              ? '⚡ Event'
+              : '⚡ Evento'
+        }: ${evText.title} (${targetLabel})`
       );
     }, triggerMs);
 
@@ -725,10 +743,15 @@ export default function App() {
     [lines]
   );
 
-  const currentClock = useMemo(
-    () => liveStats?.clock ?? parseYearMinutes(INITIAL_YEAR_MINUTES),
-    [liveStats]
-  );
+  const currentClock = useMemo(() => {
+    const base = liveStats?.clock;
+    if (!base) return parseYearMinutes(INITIAL_YEAR_MINUTES, currentCity.id, lang);
+    return parseYearMinutes(
+      base.dayOfYear * MINUTES_PER_DAY + base.hour * 60 + base.minute,
+      currentCity.id,
+      lang
+    );
+  }, [liveStats, currentCity.id, lang]);
 
   const fleetByMode = useMemo(() => {
     const counts: Record<LineMode, number> = {
@@ -980,8 +1003,8 @@ export default function App() {
   );
 
   const curveWeekly = useMemo(
-    () => computeWeeklyDemandProfile(currentCity, stations, currentClock.monthIndex),
-    [currentCity, stations, currentClock.monthIndex]
+    () => computeWeeklyDemandProfile(currentCity, stations, currentClock.monthIndex, lang),
+    [currentCity, stations, currentClock.monthIndex, lang]
   );
 
   const populationCoveragePct = useMemo(() => {
@@ -2113,8 +2136,9 @@ export default function App() {
         lines,
         carsRemovedPerDay: networkImpact.carsRemoved,
         coveragePct: populationCoveragePct,
+        lang,
       }),
-    [currentCity, stations, lines, networkImpact.carsRemoved, populationCoveragePct]
+    [currentCity, stations, lines, networkImpact.carsRemoved, populationCoveragePct, lang]
   );
 
   const completedGoalsCount = useMemo(
@@ -2130,12 +2154,17 @@ export default function App() {
         if (prev) return null; // Clear current event after a cycle
         const keys = Object.keys(CITY_EVENT_CATALOG) as CityEventType[];
         const picked = CITY_EVENT_CATALOG[keys[Math.floor(Math.random() * keys.length)]];
-        showToast(`Evento na cidade: ${picked.title}!`);
+        const evText = getLocalizedEventText(picked, lang);
+        showToast(
+          lang === 'en'
+            ? `City event: ${evText.title}!`
+            : `Evento na cidade: ${evText.title}!`
+        );
         return picked;
       });
     }, Math.max(20000, Math.round(70000 / simSpeed)));
     return () => clearInterval(timer);
-  }, [simSpeed, lines, showToast]);
+  }, [simSpeed, lines, lang, showToast]);
 
   // Keyboard shortcuts: Ctrl+Z (undo), 1/2/3 (tools), Space (pause/play), H (photo mode), Escape
   useEffect(() => {
@@ -2343,9 +2372,13 @@ export default function App() {
   };
 
   const handleSuggestCorridor = () => {
-    const suggestion = suggestSmartCorridor(currentCity, stations, lines);
+    const suggestion = suggestSmartCorridor(currentCity, stations, lines, lang);
     if (!suggestion) {
-      showToast('Não há polos suficientes para sugerir um traçado.');
+      showToast(
+        lang === 'en'
+          ? 'Not enough hubs to suggest a corridor.'
+          : 'Não há polos suficientes para sugerir um traçado.'
+      );
       return;
     }
     setSuggestedCorridor(suggestion);
@@ -2673,6 +2706,7 @@ export default function App() {
     <div className="app-shell">
       {/* Full-bleed interactive OpenStreetMap */}
       <MetroMap
+        lang={lang}
         center={mapCenter}
         zoom={mapZoom}
         cityKey={cityKey}
@@ -2725,7 +2759,11 @@ export default function App() {
         <button
           className="photo-mode-exit-pill"
           onClick={() => setPhotoMode(false)}
-          title="Voltar para os painéis (H ou Esc)"
+          title={
+            lang === 'en'
+              ? 'Return to panels (H or Esc)'
+              : 'Voltar para os painéis (H ou Esc)'
+          }
         >
           <Camera size={14} />
           {t(lang, 'exitPhotoMode')}
@@ -2750,7 +2788,11 @@ export default function App() {
           <button
             className={`btn btn-sm ${activeEvent ? 'btn-event-active' : 'btn-ghost'}`}
             onClick={() => handleOpenCityHub('profile')}
-            title="Perfil Urbano, Polos, Metas, Eventos, Arquivo e Camadas do Mapa"
+            title={
+              lang === 'en'
+                ? 'Urban Profile, Hubs, Goals, Events, File & Map Layers'
+                : 'Perfil Urbano, Polos, Metas, Eventos, Arquivo e Camadas do Mapa'
+            }
           >
             {activeEvent ? <Zap size={14} /> : <Compass size={14} />}
             {t(lang, 'city')}
@@ -2759,34 +2801,41 @@ export default function App() {
             </span>
           </button>
 
-          {activeEvent && (
-            <button
-              className={`crisis-banner ${activeEvent.severity === 'crisis' ? '' : 'warning'}`}
-              onClick={() => {
-                if (activeEvent.targetLat !== undefined && activeEvent.targetLng !== undefined) {
-                  setFocusTarget({
-                    lat: activeEvent.targetLat,
-                    lng: activeEvent.targetLng,
-                    label: activeEvent.targetLabel ?? activeEvent.title,
-                    key: Date.now(),
-                  });
-                } else {
-                  setCityTab('events');
-                  setShowCityHub(true);
-                }
-              }}
-              title={`${activeEvent.description} — Clique para focar no mapa`}
-            >
-              <AlertTriangle size={13} />
-              <span>{activeEvent.title}</span>
-            </button>
-          )}
+          {activeEvent && (() => {
+            const evText = getLocalizedEventText(activeEvent, lang);
+            return (
+              <button
+                className={`crisis-banner ${activeEvent.severity === 'crisis' ? '' : 'warning'}`}
+                onClick={() => {
+                  if (activeEvent.targetLat !== undefined && activeEvent.targetLng !== undefined) {
+                    setFocusTarget({
+                      lat: activeEvent.targetLat,
+                      lng: activeEvent.targetLng,
+                      label: activeEvent.targetLabel ?? evText.title,
+                      key: Date.now(),
+                    });
+                  } else {
+                    setCityTab('events');
+                    setShowCityHub(true);
+                  }
+                }}
+                title={`${evText.description} — ${lang === 'en' ? 'Click to focus on map' : 'Clique para focar no mapa'}`}
+              >
+                <AlertTriangle size={13} />
+                <span>{evText.title}</span>
+              </button>
+            );
+          })()}
 
           {/* 2. Rede / Network */}
           <button
             className="btn btn-ghost btn-sm"
             onClick={() => setShowNetworkHub(true)}
-            title="Métricas da Rede, Por Modal, Ambiental e Simular Trajeto A → B"
+            title={
+              lang === 'en'
+                ? 'Network Metrics, By Mode, Environment & A → B Route Simulator'
+                : 'Métricas da Rede, Por Modal, Ambiental e Simular Trajeto A → B'
+            }
           >
             <BarChart3 size={14} />
             {t(lang, 'network')}
@@ -2798,7 +2847,11 @@ export default function App() {
           <button
             className="stat-pill is-clickable finance-pill"
             onClick={() => setShowFinanceModal(true)}
-            title="Central Financeira: Orçamento, Tarifas e Integrações"
+            title={
+              lang === 'en'
+                ? 'Finance Hub: Budget, Fares & Free Transfers'
+                : 'Central Financeira: Orçamento, Tarifas e Integrações'
+            }
           >
             <Wallet size={14} className="finance-pill-icon" />
             <div className="finance-pill-values">
@@ -2816,7 +2869,11 @@ export default function App() {
                   {liveStats.economy.netPerCycleMillions >= 0 ? '+' : ''}
                   {formatCurrencyMillions(liveStats.economy.netPerCycleMillions)}/
                   {lang === 'en' ? 'cycle' : 'ciclo'}
-                  {budgetMode === 'creative' ? ' • Malha ∞' : ''}
+                  {budgetMode === 'creative'
+                    ? lang === 'en'
+                      ? ' • Network ∞'
+                      : ' • Malha ∞'
+                    : ''}
                 </span>
               ) : (
                 <span className="finance-sub">
@@ -2836,7 +2893,11 @@ export default function App() {
           <button
             className="clock-pill"
             onClick={() => setShowTimeModal(true)}
-            title="Calendário, Gráficos de Fluxo e Horários por Modal"
+            title={
+              lang === 'en'
+                ? 'Calendar, Demand Curves & Mode Operating Hours'
+                : 'Calendário, Gráficos de Fluxo e Horários por Modal'
+            }
           >
             <Clock size={14} />
             <div className="clock-text">
@@ -2850,11 +2911,18 @@ export default function App() {
             </div>
           </button>
 
-          <div className="speed-group" title="Velocidade da simulação (Atalho: Espaço)">
+          <div
+            className="speed-group"
+            title={
+              lang === 'en'
+                ? 'Simulation speed (Shortcut: Space)'
+                : 'Velocidade da simulação (Atalho: Espaço)'
+            }
+          >
             <button
               className={`speed-btn ${simSpeed === 0 ? 'active' : ''}`}
               onClick={() => setSimSpeed(0)}
-              title="Pausar (Espaço)"
+              title={lang === 'en' ? 'Pause (Space)' : 'Pausar (Espaço)'}
             >
               <Pause size={13} />
             </button>
@@ -2927,7 +2995,11 @@ export default function App() {
             target="_blank"
             rel="noopener noreferrer"
             className="bmc-hud-link"
-            title="Apoie o projeto: Buy me a pizza!"
+            title={
+              lang === 'en'
+                ? 'Support the project: Buy me a pizza!'
+                : 'Apoie o projeto: Buy me a pizza!'
+            }
           >
             <img
               src="https://img.buymeacoffee.com/button-api/?text=Buy me a pizza&emoji=🍕&slug=augsmachado&button_colour=FFDD00&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff"
@@ -2976,7 +3048,7 @@ export default function App() {
               className="btn btn-primary btn-xs"
               onClick={() => handleOpenCityHub('map')}
             >
-              Inserir API Key
+              {lang === 'en' ? 'Enter API Key' : 'Inserir API Key'}
             </button>
             <button
               className="btn btn-ghost btn-xs"
@@ -2985,12 +3057,12 @@ export default function App() {
                 setTileWarning(null);
               }}
             >
-              Usar OpenTopoMap
+              {lang === 'en' ? 'Use OpenTopoMap' : 'Usar OpenTopoMap'}
             </button>
             <button
               className="btn-icon-only"
               onClick={() => setTileWarning(null)}
-              aria-label="Fechar aviso"
+              aria-label={lang === 'en' ? 'Close notice' : 'Fechar aviso'}
             >
               <X size={14} />
             </button>
@@ -3016,7 +3088,7 @@ export default function App() {
           <div className="tool-grid">
             <button
               className={`tool-btn ${tool === 'station' ? 'active' : ''}`}
-              title="Atalho: tecla 1"
+              title={lang === 'en' ? 'Shortcut: key 1' : 'Atalho: tecla 1'}
               onClick={() => {
                 setTool('station');
                 setConnectFromStationId(null);
@@ -3027,7 +3099,7 @@ export default function App() {
             </button>
             <button
               className={`tool-btn ${tool === 'connect' ? 'active' : ''}`}
-              title="Atalho: tecla 2"
+              title={lang === 'en' ? 'Shortcut: key 2' : 'Atalho: tecla 2'}
               onClick={() => {
                 setTool('connect');
                 ensureLineExistsOrOpenModal();
@@ -3038,7 +3110,7 @@ export default function App() {
             </button>
             <button
               className={`tool-btn ${tool === 'select' ? 'active' : ''}`}
-              title="Atalho: tecla 3"
+              title={lang === 'en' ? 'Shortcut: key 3' : 'Atalho: tecla 3'}
               onClick={() => {
                 setTool('select');
                 setConnectFromStationId(null);
@@ -3056,7 +3128,11 @@ export default function App() {
                 className="btn btn-xs btn-ghost"
                 style={{ marginTop: 8, width: '100%' }}
                 onClick={handleSuggestCorridor}
-                title="Analisa os polos geradores sem cobertura e sugere uma nova linha"
+                title={
+                  lang === 'en'
+                    ? 'Analyzes uncovered high-demand hubs and suggests a new line'
+                    : 'Analisa os polos geradores sem cobertura e sugere uma nova linha'
+                }
               >
                 <Sparkles size={13} /> {t(lang, 'suggestCorridor')}
               </button>
@@ -3094,7 +3170,7 @@ export default function App() {
         {!leftCollapsed && tool === 'station' && (
           <div className="panel-section">
             <div className="panel-header-row">
-              <span className="panel-title">Tipo de Ponto</span>
+              <span className="panel-title">{t(lang, 'pointType')}</span>
             </div>
             <div className="point-kind-grid-4">
               <button
@@ -3103,10 +3179,14 @@ export default function App() {
                   setNewStationKind('bus_stop');
                   if (catchmentRadiusMeters > 5000) setCatchmentRadiusMeters(1000);
                 }}
-                title="Exclusivo para Ônibus e Trólebus"
+                title={
+                  lang === 'en'
+                    ? 'Exclusive for Bus and Trolleybus'
+                    : 'Exclusivo para Ônibus e Trólebus'
+                }
               >
-                <strong>Ponto Ônibus</strong>
-                <span className="mode-cap">R$ 50 mil</span>
+                <strong>{lang === 'en' ? 'Bus Stop' : 'Ponto Ônibus'}</strong>
+                <span className="mode-cap">{lang === 'en' ? 'R$ 50k' : 'R$ 50 mil'}</span>
               </button>
               <button
                 className={`mode-btn ${newStationKind === 'pier' ? 'active' : ''}`}
@@ -3114,10 +3194,14 @@ export default function App() {
                   setNewStationKind('pier');
                   if (catchmentRadiusMeters > 5000) setCatchmentRadiusMeters(1000);
                 }}
-                title="Exclusivo para Balsas / Barcas / Ferrys (rios, lagos, oceanos)"
+                title={
+                  lang === 'en'
+                    ? 'Exclusive for Ferries / Waterbuses (rivers, lakes, oceans)'
+                    : 'Exclusivo para Balsas / Barcas / Ferrys (rios, lagos, oceanos)'
+                }
               >
-                <strong>Atracadouro</strong>
-                <span className="mode-cap">R$ 4 mi</span>
+                <strong>{lang === 'en' ? 'Ferry Pier' : 'Atracadouro'}</strong>
+                <span className="mode-cap">{lang === 'en' ? 'R$ 4M' : 'R$ 4 mi'}</span>
               </button>
               <button
                 className={`mode-btn ${newStationKind === 'standard' ? 'active' : ''}`}
@@ -3125,9 +3209,13 @@ export default function App() {
                   setNewStationKind('standard');
                   if (catchmentRadiusMeters > 5000) setCatchmentRadiusMeters(1000);
                 }}
-                title="Para Metrô, VLT, Monotrilho, BRT, Trólebus e Teleférico"
+                title={
+                  lang === 'en'
+                    ? 'For Metro, Light Rail, Monorail, BRT, Trolleybus, and Cable Car'
+                    : 'Para Metrô, VLT, Monotrilho, BRT, Trólebus e Teleférico'
+                }
               >
-                <strong>Estação</strong>
+                <strong>{lang === 'en' ? 'Station' : 'Estação'}</strong>
                 <span className="mode-cap">
                   {formatCurrencyMillions(
                     getStationBuildCostMillions('standard', effectivePreviewMode)
@@ -3141,17 +3229,25 @@ export default function App() {
                   setPreviewMode('intercity');
                   setCatchmentRadiusMeters(50000);
                 }}
-                title="Para Trens Regionais e TAV entre cidades"
+                title={
+                  lang === 'en'
+                    ? 'For Regional and High-Speed intercity trains'
+                    : 'Para Trens Regionais e TAV entre cidades'
+                }
               >
-                <strong>Est. Regional</strong>
-                <span className="mode-cap">R$ 55 mi</span>
+                <strong>{lang === 'en' ? 'Regional Stn' : 'Est. Regional'}</strong>
+                <span className="mode-cap">{lang === 'en' ? 'R$ 55M' : 'R$ 55 mi'}</span>
               </button>
               <button
                 className={`mode-btn span-2 ${newStationKind === 'terminal' ? 'active' : ''}`}
                 onClick={() => setNewStationKind('terminal')}
-                title="Integra todos os modais (urbanos, hidroviários e regionais)"
+                title={
+                  lang === 'en'
+                    ? 'Integrates all transit modes (urban, ferry, and regional)'
+                    : 'Integra todos os modais (urbanos, hidroviários e regionais)'
+                }
               >
-                <strong>Terminal Centralizador</strong>
+                <strong>{lang === 'en' ? 'Hub Terminal' : 'Terminal Centralizador'}</strong>
                 <span className="mode-cap">
                   {formatCurrencyMillions(
                     getStationBuildCostMillions('terminal', effectivePreviewMode)
@@ -3165,7 +3261,7 @@ export default function App() {
               newStationKind !== 'regional_station' && (
               <>
                 <div className="panel-header-row">
-                  <span className="panel-title">Modal de Referência (Prévia)</span>
+                  <span className="panel-title">{t(lang, 'refMode')}</span>
                 </div>
                 <div className="preview-mode-grid">
                   {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((m) => (
@@ -3179,7 +3275,7 @@ export default function App() {
                         }
                       }}
                     >
-                      {LINE_MODE_SPECS[m].shortLabel}
+                      {getModeLabel(lang, m, 'short')}
                     </button>
                   ))}
                 </div>
@@ -3187,7 +3283,7 @@ export default function App() {
             )}
 
             <div className="panel-header-row">
-              <span className="panel-title">Raio de Análise</span>
+              <span className="panel-title">{t(lang, 'analysisRadius')}</span>
             </div>
             <div className="radius-selector-grid">
               {CATCHMENT_RADII.map((r) => (
@@ -3202,24 +3298,39 @@ export default function App() {
             </div>
 
             <div className="hint-box">
-              Passe o mouse no mapa de <strong>{currentCity.name}</strong> para ver o raio de{' '}
-              {formatRadiusLabel(catchmentRadiusMeters)} e clique para criar{' '}
-              <strong>{STATION_KIND_SPECS[newStationKind].label}</strong> (
-              {formatCurrencyMillions(
-                getStationBuildCostMillions(newStationKind, effectivePreviewMode)
-              )}).
+              {lang === 'en' ? (
+                <>
+                  Hover over <strong>{currentCity.name}</strong> to preview the{' '}
+                  {formatRadiusLabel(catchmentRadiusMeters)} radius and click to build{' '}
+                  <strong>{getStationKindLabel(lang, newStationKind)}</strong> (
+                  {formatCurrencyMillions(
+                    getStationBuildCostMillions(newStationKind, effectivePreviewMode)
+                  )}).
+                </>
+              ) : (
+                <>
+                  Passe o mouse no mapa de <strong>{currentCity.name}</strong> para ver o raio de{' '}
+                  {formatRadiusLabel(catchmentRadiusMeters)} e clique para criar{' '}
+                  <strong>{getStationKindLabel(lang, newStationKind)}</strong> (
+                  {formatCurrencyMillions(
+                    getStationBuildCostMillions(newStationKind, effectivePreviewMode)
+                  )}).
+                </>
+              )}
             </div>
 
             {hoverImpact ? (
               <div className="impact-preview-card">
                 <div className="impact-card-head">
                   <span>
-                    Prévia • {LINE_MODE_SPECS[effectivePreviewMode].shortLabel} (
+                    {lang === 'en' ? 'Preview' : 'Prévia'} •{' '}
+                    {getModeLabel(lang, effectivePreviewMode, 'short')} (
                     {formatRadiusLabel(catchmentRadiusMeters)})
                   </span>
                   {hoverImpact.overlapPct > 35 && (
                     <span className="overlap-warn">
-                      {hoverImpact.overlapPct}% sobreposição
+                      {hoverImpact.overlapPct}%{' '}
+                      {lang === 'en' ? 'overlap' : 'sobreposição'}
                     </span>
                   )}
                 </div>
@@ -3227,62 +3338,78 @@ export default function App() {
                 <div className="impact-grid">
                   <div className="impact-metric">
                     <span className="impact-label">
-                      <Users size={11} /> População ({formatRadiusLabel(catchmentRadiusMeters)})
+                      <Users size={11} /> {lang === 'en' ? 'Population' : 'População'} (
+                      {formatRadiusLabel(catchmentRadiusMeters)})
                     </span>
                     <strong className="impact-value">
                       {formatCompactNumber(hoverImpact.population5km)}
                     </strong>
                   </div>
                   <div className="impact-metric">
-                    <span className="impact-label">Demanda estimada</span>
+                    <span className="impact-label">
+                      {lang === 'en' ? 'Est. demand' : 'Demanda estimada'}
+                    </span>
                     <strong className="impact-value">
-                      {formatCompactNumber(hoverImpact.dailyPassengers)}/dia
+                      {formatCompactNumber(hoverImpact.dailyPassengers)}/
+                      {lang === 'en' ? 'day' : 'dia'}
                     </strong>
                   </div>
                   <div className="impact-metric">
                     <span className="impact-label">
-                      <Car size={11} /> Carros fora das ruas
+                      <Car size={11} /> {lang === 'en' ? 'Cars removed' : 'Carros fora das ruas'}
                     </span>
                     <strong className="impact-value green">
-                      -{formatCompactNumber(hoverImpact.carsRemovedPerDay)}/dia
-                    </strong>
-                  </div>
-                  <div className="impact-metric">
-                    <span className="impact-label">Tempo economizado</span>
-                    <strong className="impact-value">
-                      ~{hoverImpact.avgTimeSavedMin} min/viagem
+                      -{formatCompactNumber(hoverImpact.carsRemovedPerDay)}/
+                      {lang === 'en' ? 'day' : 'dia'}
                     </strong>
                   </div>
                   <div className="impact-metric">
                     <span className="impact-label">
-                      <Leaf size={11} /> Custo CO₂ (obra)
+                      {lang === 'en' ? 'Time saved' : 'Tempo economizado'}
+                    </span>
+                    <strong className="impact-value">
+                      ~{hoverImpact.avgTimeSavedMin}{' '}
+                      {lang === 'en' ? 'min/trip' : 'min/viagem'}
+                    </strong>
+                  </div>
+                  <div className="impact-metric">
+                    <span className="impact-label">
+                      <Leaf size={11} />{' '}
+                      {lang === 'en' ? 'CO₂ cost (build)' : 'Custo CO₂ (obra)'}
                     </span>
                     <strong className="impact-value amber">
-                      +{hoverImpact.constructionCo2Tons.toLocaleString('pt-BR')} t
+                      +{hoverImpact.constructionCo2Tons.toLocaleString(lang === 'en' ? 'en-US' : 'pt-BR')} t
                     </strong>
                   </div>
                   <div className="impact-metric">
-                    <span className="impact-label">Payback ambiental</span>
+                    <span className="impact-label">
+                      {lang === 'en' ? 'Carbon payback' : 'Payback ambiental'}
+                    </span>
                     <strong className="impact-value green">
                       {hoverImpact.paybackMonths >= 12
-                        ? `${(hoverImpact.paybackMonths / 12).toFixed(1).replace('.', ',')} anos`
-                        : `${hoverImpact.paybackMonths} meses`}
+                        ? `${(hoverImpact.paybackMonths / 12).toFixed(1)} ${lang === 'en' ? 'yrs' : 'anos'}`
+                        : `${hoverImpact.paybackMonths} ${lang === 'en' ? 'mo' : 'meses'}`}
                     </strong>
                   </div>
                 </div>
                 <div className="impact-footer">
-                  Economia líquida após payback:{' '}
+                  {lang === 'en'
+                    ? 'Net savings after payback:'
+                    : 'Economia líquida após payback:'}{' '}
                   <strong>
-                    -{hoverImpact.annualCo2SavedTons.toLocaleString('pt-BR')} tCO₂/ano
+                    -{hoverImpact.annualCo2SavedTons.toLocaleString(lang === 'en' ? 'en-US' : 'pt-BR')}{' '}
+                    {lang === 'en' ? 'tCO₂/yr' : 'tCO₂/ano'}
                   </strong>
                   {hoverImpact.overlapPct > 0 && hoverImpact.overlapPct <= 35
-                    ? ` • Sobreposição: ${hoverImpact.overlapPct}%`
+                    ? ` • ${lang === 'en' ? 'Overlap:' : 'Sobreposição:'} ${hoverImpact.overlapPct}%`
                     : ''}
                 </div>
               </div>
             ) : (
               <div className="impact-placeholder">
-                Mova o cursor sobre o mapa para calcular população, carros retirados e CO₂.
+                {lang === 'en'
+                  ? 'Move cursor over the map to estimate population, cars removed, and CO₂.'
+                  : 'Mova o cursor sobre o mapa para calcular população, carros retirados e CO₂.'}
               </div>
             )}
           </div>
@@ -3292,16 +3419,18 @@ export default function App() {
           <>
             <div className="panel-section">
               <div className="panel-header-row">
-                <span className="panel-title">Linha Ativa</span>
+                <span className="panel-title">
+                  {lang === 'en' ? 'Active Line' : 'Linha Ativa'}
+                </span>
                 <button
                   className="btn btn-xs btn-primary"
                   onClick={() => setShowNewLineModal(true)}
                 >
-                  <Plus size={12} /> Nova Linha
+                  <Plus size={12} /> {t(lang, 'newLine')}
                 </button>
               </div>
               {lines.length === 0 ? (
-                <div className="hint-box">Crie uma linha para começar a conectar.</div>
+                <div className="hint-box">{t(lang, 'noLinesYet')}</div>
               ) : (
                 <div className="line-selector-list">
                   {lines.map((line) => (
@@ -3319,7 +3448,9 @@ export default function App() {
                         style={{ backgroundColor: line.color }}
                       />
                       <span className="line-chip-code">{line.code}</span>
-                      <span className="line-chip-mode">{line.mode.toUpperCase()}</span>
+                      <span className="line-chip-mode">
+                        {getModeLabel(lang, line.mode, 'short').toUpperCase()}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -3327,7 +3458,11 @@ export default function App() {
             </div>
 
             <div className="panel-section">
-              <div className="panel-title">Como Conectar (Nível da Via)</div>
+              <div className="panel-title">
+                {lang === 'en'
+                  ? 'Track Level & Routing'
+                  : 'Como Conectar (Nível da Via)'}
+              </div>
               <label className="toggle-inline" style={{ marginBottom: 8 }}>
                 <input
                   type="checkbox"
@@ -3372,11 +3507,12 @@ export default function App() {
                     >
                       <div className="elev-row">
                         <span className={`elev-preview ${elevKey}`} />
-                        <strong>{spec.label}</strong>
+                        <strong>{getElevationLabel(lang, elevKey, 'full')}</strong>
                         <span className="elev-speed">{spec.maxSpeedKmh} km/h</span>
                       </div>
                       <div className="elev-meta">
-                        R$ {spec.costPerKmMillions} mi/km • {spec.shortLabel}
+                        R$ {spec.costPerKmMillions} {lang === 'en' ? 'M/km' : 'mi/km'} •{' '}
+                        {getElevationLabel(lang, elevKey, 'short')}
                       </div>
                     </button>
                   );
@@ -3387,18 +3523,23 @@ export default function App() {
             <div className="panel-section hint-box">
               {connectFromStationId ? (
                 <>
-                  Origem:{' '}
+                  {lang === 'en' ? 'Origin:' : 'Origem:'}{' '}
                   <strong>
                     {stations.find((s) => s.id === connectFromStationId)?.name}
                   </strong>
-                  . Clique na próxima estação no mapa para conectar!
+                  .{' '}
+                  {lang === 'en'
+                    ? 'Click the next station on the map to connect!'
+                    : 'Clique na próxima estação no mapa para conectar!'}
                   <button
                     className="btn btn-xs btn-ghost mt-2"
                     onClick={() => setConnectFromStationId(null)}
                   >
-                    Cancelar seleção
+                    {lang === 'en' ? 'Cancel selection' : 'Cancelar seleção'}
                   </button>
                 </>
+              ) : lang === 'en' ? (
+                'Click an origin station on the map, then click the destination station.'
               ) : (
                 'Clique em uma estação de origem no mapa e depois na estação de destino.'
               )}
@@ -3460,8 +3601,12 @@ export default function App() {
           <div className="panel-section">
             <div className="panel-title">
               {selectedStation.kind === 'terminal'
-                ? 'Terminal Centralizador'
-                : 'Estação Selecionada'}
+                ? lang === 'en'
+                  ? 'Hub Terminal'
+                  : 'Terminal Centralizador'
+                : lang === 'en'
+                  ? 'Selected Station / Stop'
+                  : 'Estação Selecionada'}
             </div>
             <div className="station-edit-box">
               <input
@@ -3475,13 +3620,13 @@ export default function App() {
               />
               <div className="edit-actions">
                 <button className="btn btn-xs btn-primary" onClick={handleRenameStation}>
-                  Renomear
+                  {lang === 'en' ? 'Rename' : 'Renomear'}
                 </button>
                 <button
                   className="btn btn-xs btn-danger"
                   onClick={() => handleDeleteStation(selectedStation.id)}
                 >
-                  <Trash2 size={12} /> Excluir
+                  <Trash2 size={12} /> {lang === 'en' ? 'Delete' : 'Excluir'}
                 </button>
               </div>
               {selectedStation.kind !== 'terminal' && (
@@ -3489,7 +3634,9 @@ export default function App() {
                   className="btn btn-xs btn-ghost"
                   onClick={() => handlePromoteToTerminal(selectedStation.id)}
                 >
-                  Promover para Terminal Centralizador (-
+                  {lang === 'en'
+                    ? 'Upgrade to Hub Terminal (-'
+                    : 'Promover para Terminal Centralizador (-'}
                   {formatCurrencyMillions(
                     getPromoteTerminalCostMillions(
                       selectedStation,
@@ -3511,7 +3658,8 @@ export default function App() {
       <aside className={`right-panel ${rightCollapsed ? 'is-collapsed' : ''}`}>
         <div className="panel-header-row">
           <span className="panel-title">
-            Linhas ({lines.length}) <ArrowLeftRight size={13} className="inline-icon" />
+            {t(lang, 'lines')} ({lines.length}){' '}
+            <ArrowLeftRight size={13} className="inline-icon" />
           </span>
           <div className="fleet-controls">
             {!rightCollapsed && (
@@ -3519,13 +3667,13 @@ export default function App() {
                 className="btn btn-xs btn-primary"
                 onClick={() => setShowNewLineModal(true)}
               >
-                <Plus size={12} /> Linha
+                <Plus size={12} /> {lang === 'en' ? 'Line' : 'Linha'}
               </button>
             )}
             <button
               className="btn-icon-only"
               onClick={() => setRightCollapsed((c) => !c)}
-              title={rightCollapsed ? 'Expandir painel' : 'Recolher painel'}
+              title={rightCollapsed ? t(lang, 'expand') : t(lang, 'collapse')}
             >
               {rightCollapsed ? <ChevronLeft size={15} /> : <ChevronRight size={15} />}
             </button>
@@ -3534,14 +3682,27 @@ export default function App() {
 
         {!rightCollapsed && (lines.length === 0 ? (
           <div className="empty-lines">
-            <p>Nenhuma linha criada ainda.</p>
+            <p>{lang === 'en' ? 'No lines created yet.' : 'Nenhuma linha criada ainda.'}</p>
             <p className="muted">
-              1. Crie estações clicando no mapa.
-              <br />
-              2. Use <strong>Conectar</strong> e escolha{' '}
-              <em>Subterrâneo</em>, <em>Nível da Rua</em> ou <em>Elevado</em>.
-              <br />
-              3. Os trens circulam automaticamente nos dois sentidos!
+              {lang === 'en' ? (
+                <>
+                  1. Create stations by clicking on the map.
+                  <br />
+                  2. Use <strong>Connect</strong> and choose{' '}
+                  <em>Underground</em>, <em>Street</em>, or <em>Elevated</em>.
+                  <br />
+                  3. Vehicles automatically run in both directions!
+                </>
+              ) : (
+                <>
+                  1. Crie estações clicando no mapa.
+                  <br />
+                  2. Use <strong>Conectar</strong> e escolha{' '}
+                  <em>Subterrâneo</em>, <em>Nível da Rua</em> ou <em>Elevado</em>.
+                  <br />
+                  3. Os trens circulam automaticamente nos dois sentidos!
+                </>
+              )}
             </p>
           </div>
         ) : (
@@ -3574,7 +3735,7 @@ export default function App() {
                       <div>
                         <div className="line-card-name">{line.name}</div>
                         <div className="line-card-sub">
-                          {LINE_MODE_SPECS[line.mode].shortLabel}
+                          {getModeLabel(lang, line.mode, 'short')}
                           {line.mode === 'intercity'
                             ? ` (${INTERCITY_TIER_SPECS[line.intercityTier ?? 'high'].speedKmh} km/h)`
                             : ''}{' '}
@@ -3698,7 +3859,7 @@ export default function App() {
                           </>
                         )}
                         <span className="station-count">
-                          ({new Set(line.stationIds).size} est.)
+                          ({new Set(line.stationIds).size} {lang === 'en' ? 'stn.' : 'est.'})
                         </span>
                       </div>
 
@@ -3716,20 +3877,24 @@ export default function App() {
                             <div className="telemetry-row">
                               {!lStat.isOperating ? (
                                 <span className="occ-tag high">
-                                  Fora de operação ({operatingSchedules[line.mode].startHour}h–
+                                  {lang === 'en' ? 'Out of service' : 'Fora de operação'} (
+                                  {operatingSchedules[line.mode].startHour}h–
                                   {operatingSchedules[line.mode].endHour}h)
                                 </span>
                               ) : (
                                 <>
                                   <span>
                                     <strong>
-                                      {lStat.activeRiders.toLocaleString('pt-BR')}
+                                      {lStat.activeRiders.toLocaleString(
+                                        lang === 'en' ? 'en-US' : 'pt-BR'
+                                      )}
                                     </strong>{' '}
-                                    usando agora ({formatCompactNumber(lStat.dailyRiders)}
-                                    /dia)
+                                    {lang === 'en' ? 'riding now' : 'usando agora'} (
+                                    {formatCompactNumber(lStat.dailyRiders)}/
+                                    {lang === 'en' ? 'day' : 'dia'})
                                   </span>
                                   <span className={`occ-tag ${occClass}`}>
-                                    {lStat.occupancyPct}% uso
+                                    {lStat.occupancyPct}% {lang === 'en' ? 'load' : 'uso'}
                                   </span>
                                 </>
                               )}
@@ -3743,15 +3908,21 @@ export default function App() {
                               />
                             </div>
                             <div className="telemetry-sub">
-                              Tempo médio: <strong>~{lStat.avgTripMinutes} min</strong> •
-                              Intervalo: {lStat.headwayMinutes} min
+                              {lang === 'en' ? 'Avg trip:' : 'Tempo médio:'}{' '}
+                              <strong>~{lStat.avgTripMinutes} min</strong> •{' '}
+                              {lang === 'en' ? 'Headway:' : 'Intervalo:'} {lStat.headwayMinutes}{' '}
+                              min
                               {lStat.multimodalBonusPct > 0
-                                ? ` • +${lStat.multimodalBonusPct}% integração`
+                                ? ` • +${lStat.multimodalBonusPct}% ${lang === 'en' ? 'transfer boost' : 'integração'}`
                                 : ''}
                               {lStat.portOrAirportTag === 'airport'
-                                ? ' • ✈ Aeroporto'
+                                ? lang === 'en'
+                                  ? ' • ✈ Airport'
+                                  : ' • ✈ Aeroporto'
                                 : lStat.portOrAirportTag === 'port'
-                                  ? ' • ⚓ Porto'
+                                  ? lang === 'en'
+                                    ? ' • ⚓ Port'
+                                    : ' • ⚓ Porto'
                                   : ''}
                             </div>
                             {(() => {
@@ -3781,7 +3952,9 @@ export default function App() {
                     </>
                   ) : (
                     <div className="line-route-summary muted">
-                      Sem trechos — conecte estações no mapa
+                      {lang === 'en'
+                        ? 'No segments — connect stations on the map'
+                        : 'Sem trechos — conecte estações no mapa'}
                     </div>
                   )}
 
@@ -3801,8 +3974,8 @@ export default function App() {
                           .filter((bt) => bt !== 'brt')
                           .map((bt) => (
                             <option key={bt} value={bt}>
-                              {BUS_VEHICLE_SPECS[bt].label} ({BUS_VEHICLE_SPECS[bt].capacity}{' '}
-                              pax)
+                              {getBusTypeLabel(lang, bt, 'label')} (
+                              {BUS_VEHICLE_SPECS[bt].capacity} pax)
                             </option>
                           ))}
                       </select>
@@ -3817,8 +3990,12 @@ export default function App() {
                           })
                         }
                       >
-                        <option value={1}>Articulado BRT (160 pax)</option>
-                        <option value={2}>Bi-articulado BRT (220 pax)</option>
+                        <option value={1}>
+                          {lang === 'en' ? 'Articulated BRT (160 pax)' : 'Articulado BRT (160 pax)'}
+                        </option>
+                        <option value={2}>
+                          {lang === 'en' ? 'Bi-Articulated BRT (220 pax)' : 'Bi-articulado BRT (220 pax)'}
+                        </option>
                         <option value={3}>Super BRT (280 pax)</option>
                       </select>
                     ) : line.mode === 'trolleybus' ? (
@@ -3832,8 +4009,12 @@ export default function App() {
                           })
                         }
                       >
-                        <option value={1}>Trólebus Padrão (95 pax)</option>
-                        <option value={2}>Trólebus Articulado (165 pax)</option>
+                        <option value={1}>
+                          {lang === 'en' ? 'Standard Trolleybus (95 pax)' : 'Trólebus Padrão (95 pax)'}
+                        </option>
+                        <option value={2}>
+                          {lang === 'en' ? 'Articulated Trolleybus (165 pax)' : 'Trólebus Articulado (165 pax)'}
+                        </option>
                       </select>
                     ) : line.mode === 'ferry' ? (
                       <select
@@ -3846,9 +4027,15 @@ export default function App() {
                           })
                         }
                       >
-                        <option value={1}>Lancha Rápida (180 pax)</option>
-                        <option value={2}>Barca Urbana (320 pax)</option>
-                        <option value={3}>Ferry Grande Porte (550 pax)</option>
+                        <option value={1}>
+                          {lang === 'en' ? 'Fast Boat (180 pax)' : 'Lancha Rápida (180 pax)'}
+                        </option>
+                        <option value={2}>
+                          {lang === 'en' ? 'Urban Waterbus (320 pax)' : 'Barca Urbana (320 pax)'}
+                        </option>
+                        <option value={3}>
+                          {lang === 'en' ? 'Large Ferry (550 pax)' : 'Ferry Grande Porte (550 pax)'}
+                        </option>
                       </select>
                     ) : line.mode === 'cable_car' ? (
                       <select
@@ -3861,9 +4048,15 @@ export default function App() {
                           })
                         }
                       >
-                        <option value={1}>Cabine 8 pax</option>
-                        <option value={2}>Cabine 15 pax</option>
-                        <option value={3}>Cabine Dupla 30 pax</option>
+                        <option value={1}>
+                          {lang === 'en' ? 'Cabin 8 pax' : 'Cabine 8 pax'}
+                        </option>
+                        <option value={2}>
+                          {lang === 'en' ? 'Cabin 15 pax' : 'Cabine 15 pax'}
+                        </option>
+                        <option value={3}>
+                          {lang === 'en' ? 'Double Cabin 30 pax' : 'Cabine Dupla 30 pax'}
+                        </option>
                       </select>
                     ) : line.mode === 'intercity' ? (
                       <div className="intercity-comp-col" onClick={(e) => e.stopPropagation()}>
@@ -3879,15 +4072,19 @@ export default function App() {
                           {(Object.keys(INTERCITY_TIER_SPECS) as IntercitySpeedTier[]).map(
                             (tk) => (
                               <option key={tk} value={tk}>
-                                {INTERCITY_TIER_SPECS[tk].label}
+                                {getIntercityTierLabel(lang, tk)}
                               </option>
                             )
                           )}
                         </select>
                         <div className="wagon-stepper">
                           <span>
-                            {line.wagons ?? 6} carros •{' '}
-                            <strong>{getVehicleCapacity(line).toLocaleString('pt-BR')}</strong>{' '}
+                            {line.wagons ?? 6} {lang === 'en' ? 'cars' : 'carros'} •{' '}
+                            <strong>
+                              {getVehicleCapacity(line).toLocaleString(
+                                lang === 'en' ? 'en-US' : 'pt-BR'
+                              )}
+                            </strong>{' '}
                             pax
                           </span>
                           <div className="fleet-controls">
@@ -3923,8 +4120,12 @@ export default function App() {
                               : line.mode === 'monorail'
                                 ? 4
                                 : 2)}{' '}
-                          vagões •{' '}
-                          <strong>{getVehicleCapacity(line).toLocaleString('pt-BR')}</strong>{' '}
+                          {lang === 'en' ? 'cars' : 'vagões'} •{' '}
+                          <strong>
+                            {getVehicleCapacity(line).toLocaleString(
+                              lang === 'en' ? 'en-US' : 'pt-BR'
+                            )}
+                          </strong>{' '}
                           pax
                         </span>
                         <div className="fleet-controls">
@@ -3980,16 +4181,23 @@ export default function App() {
                         <span className="fleet-label">
                           {line.mode === 'bus' || line.isUnidirectional ? (
                             <>
-                              Frota: <strong>{line.trainsPerDirection}/{maxPerDir}</strong>{' '}
-                              {line.mode === 'bus' ? 'ônibus' : 'veíc.'}
+                              {lang === 'en' ? 'Fleet:' : 'Frota:'}{' '}
+                              <strong>{line.trainsPerDirection}/{maxPerDir}</strong>{' '}
+                              {line.mode === 'bus'
+                                ? lang === 'en'
+                                  ? 'buses'
+                                  : 'ônibus'
+                                : lang === 'en'
+                                  ? 'veh.'
+                                  : 'veíc.'}
                             </>
                           ) : (
                             <>
-                              Frota:{' '}
+                              {lang === 'en' ? 'Fleet:' : 'Frota:'}{' '}
                               <strong>
                                 {line.trainsPerDirection * 2}/{maxPerDir * 2}
                               </strong>{' '}
-                              ({line.trainsPerDirection}/sent.)
+                              ({line.trainsPerDirection}/{lang === 'en' ? 'dir.' : 'sent.'})
                             </>
                           )}
                         </span>
@@ -4043,9 +4251,13 @@ export default function App() {
                     <button
                       className={`btn btn-xs ${line.autoFleetPeak ? 'btn-primary' : 'btn-ghost'}`}
                       onClick={() => handleToggleAutoFleet(line.id)}
-                      title="Reforça a frota automaticamente nos horários de pico e reduz na madrugada"
+                      title={
+                        lang === 'en'
+                          ? 'Automatically boosts fleet during peak hours and scales down late at night'
+                          : 'Reforça a frota automaticamente nos horários de pico e reduz na madrugada'
+                      }
                     >
-                      Auto-Frota Pico {line.autoFleetPeak ? '✓' : ''}
+                      {t(lang, 'autoFleetPeak')} {line.autoFleetPeak ? '✓' : ''}
                     </button>
                     {line.mode !== 'bus' && (
                       <button
@@ -4065,9 +4277,13 @@ export default function App() {
                       <button
                         className={`btn btn-xs ${line.isExpress ? 'btn-primary' : 'btn-ghost'}`}
                         onClick={() => handleToggleExpress(line.id)}
-                        title="Pula estações intermediárias não marcadas como Parada Expressa"
+                        title={
+                          lang === 'en'
+                            ? 'Skips intermediate stations not marked as Express Stop'
+                            : 'Pula estações intermediárias não marcadas como Parada Expressa'
+                        }
                       >
-                        Expresso {line.isExpress ? '✓' : ''}
+                        {t(lang, 'express')} {line.isExpress ? '✓' : ''}
                       </button>
                     )}
                   </div>
@@ -4093,8 +4309,12 @@ export default function App() {
                             onClick={() => handleToggleExpressStop(line.id, sid)}
                             title={
                               isEndpoint
-                                ? 'Terminal da linha (parada obrigatória)'
-                                : 'Clique para alternar parada expressa'
+                                ? lang === 'en'
+                                  ? 'Line terminus (mandatory stop)'
+                                  : 'Terminal da linha (parada obrigatória)'
+                                : lang === 'en'
+                                  ? 'Click to toggle express stop'
+                                  : 'Clique para alternar parada expressa'
                             }
                           >
                             {st.name}
@@ -4111,7 +4331,11 @@ export default function App() {
 
         {!rightCollapsed && busiestStations.length > 0 && (
           <div className="busiest-section">
-            <div className="panel-title">Maior Fila de Embarque (Agora)</div>
+            <div className="panel-title">
+              {lang === 'en'
+                ? 'Longest Boarding Queues (Now)'
+                : 'Maior Fila de Embarque (Agora)'}
+            </div>
             <div className="busiest-list">
               {busiestStations.map(({ station, queue }) => (
                 <button
@@ -4129,7 +4353,7 @@ export default function App() {
                 >
                   <span className="busiest-name">{station.name}</span>
                   <span className="busiest-count">
-                    {queue?.waitingCount ?? 0} esperando
+                    {queue?.waitingCount ?? 0} {lang === 'en' ? 'waiting' : 'esperando'}
                   </span>
                 </button>
               ))}
@@ -4153,7 +4377,8 @@ export default function App() {
                   • {currentClock.dayFull}, {currentClock.formattedTime}
                 </h2>
                 <span className="muted">
-                  Período: <strong>{currentClock.periodLabel}</strong> •{' '}
+                  {lang === 'en' ? 'Period:' : 'Período:'}{' '}
+                  <strong>{currentClock.periodLabel}</strong> •{' '}
                   <strong>{currentClock.seasonLabel}</strong>
                 </span>
               </div>
@@ -4170,13 +4395,13 @@ export default function App() {
                 className={`dossier-tab ${timeTab === 'charts' ? 'active' : ''}`}
                 onClick={() => setTimeTab('charts')}
               >
-                Gráficos &amp; Horário
+                {lang === 'en' ? 'Charts & Clock' : 'Gráficos & Horário'}
               </button>
               <button
                 className={`dossier-tab ${timeTab === 'schedules' ? 'active' : ''}`}
                 onClick={() => setTimeTab('schedules')}
               >
-                Funcionamento por Modal
+                {lang === 'en' ? 'Operating Hours by Mode' : 'Funcionamento por Modal'}
               </button>
             </div>
 
@@ -4187,43 +4412,43 @@ export default function App() {
                 className="btn btn-xs btn-ghost"
                 onClick={() => handleJumpClock(0, 8, 0)}
               >
-                Pico Manhã (Seg 08h)
+                {lang === 'en' ? 'Morning Peak (Mon 08:00)' : 'Pico Manhã (Seg 08h)'}
               </button>
               <button
                 className="btn btn-xs btn-ghost"
                 onClick={() => handleJumpClock(2, 12, 30)}
               >
-                Almoço (Qua 12h30)
+                {lang === 'en' ? 'Lunch (Wed 12:30)' : 'Almoço (Qua 12h30)'}
               </button>
               <button
                 className="btn btn-xs btn-ghost"
                 onClick={() => handleJumpClock(4, 18, 0)}
               >
-                Pico Tarde (Sex 18h)
+                {lang === 'en' ? 'Evening Peak (Fri 18:00)' : 'Pico Tarde (Sex 18h)'}
               </button>
               <button
                 className="btn btn-xs btn-ghost"
                 onClick={() => handleJumpClock(1, 2, 0)}
               >
-                Madrugada (02h)
+                {lang === 'en' ? 'Late Night (02:00)' : 'Madrugada (02h)'}
               </button>
               <button
                 className="btn btn-xs btn-ghost"
                 onClick={() => handleJumpClock(5, 14, 0)}
               >
-                Sábado (14h)
+                {lang === 'en' ? 'Saturday (14:00)' : 'Sábado (14h)'}
               </button>
               <button
                 className="btn btn-xs btn-ghost"
                 onClick={() => handleJumpClock(6, 11, 0)}
               >
-                Domingo (11h)
+                {lang === 'en' ? 'Sunday (11:00)' : 'Domingo (11h)'}
               </button>
             </div>
 
             <div className="time-manual-row">
               <label className="form-label">
-                Mês
+                {lang === 'en' ? 'Month' : 'Mês'}
                 <select
                   className="text-input"
                   value={currentClock.monthIndex}
@@ -4236,7 +4461,7 @@ export default function App() {
                     )
                   }
                 >
-                  {MONTHS_SHORT.map((m, idx) => (
+                  {(lang === 'en' ? MONTHS_SHORT_EN : MONTHS_SHORT).map((m, idx) => (
                     <option key={m} value={idx}>
                       {m}
                     </option>
@@ -4244,7 +4469,7 @@ export default function App() {
                 </select>
               </label>
               <label className="form-label flex-1">
-                Dia da Semana
+                {lang === 'en' ? 'Day of Week' : 'Dia da Semana'}
                 <select
                   className="text-input"
                   value={currentClock.dayIndex}
@@ -4252,7 +4477,7 @@ export default function App() {
                     handleJumpClock(Number(e.target.value), currentClock.hour, 0)
                   }
                 >
-                  {WEEKDAYS_FULL.map((name, idx) => (
+                  {(lang === 'en' ? WEEKDAYS_FULL_EN : WEEKDAYS_FULL).map((name, idx) => (
                     <option key={name} value={idx}>
                       {name}
                     </option>
@@ -4260,7 +4485,8 @@ export default function App() {
                 </select>
               </label>
               <label className="form-label flex-1">
-                Hora ({String(currentClock.hour).padStart(2, '0')}h)
+                {lang === 'en' ? 'Hour' : 'Hora'} (
+                {String(currentClock.hour).padStart(2, '0')}h)
                 <input
                   type="range"
                   min={0}
@@ -4275,7 +4501,9 @@ export default function App() {
 
             <div className="chart-box">
               <div className="panel-title">
-                Curva de Demanda 24h ({currentClock.dayFull})
+                {lang === 'en'
+                  ? `24h Demand Curve (${currentClock.dayFull})`
+                  : `Curva de Demanda 24h (${currentClock.dayFull})`}
               </div>
               <div className="bars-24h">
                 {curve24h.map((pt) => {
@@ -4288,7 +4516,11 @@ export default function App() {
                       type="button"
                       className={`bar-col ${isCurrent ? 'current' : ''} ${isPeak ? 'peak' : ''}`}
                       onClick={() => handleJumpClock(currentClock.dayIndex, pt.hour, 0)}
-                      title={`${pt.label}: ${Math.round(pt.factor * 100)}% da demanda base`}
+                      title={
+                        lang === 'en'
+                          ? `${pt.label}: ${Math.round(pt.factor * 100)}% of baseline demand`
+                          : `${pt.label}: ${Math.round(pt.factor * 100)}% da demanda base`
+                      }
                     >
                       <div className="bar-track">
                         <div
@@ -4306,7 +4538,11 @@ export default function App() {
             </div>
 
             <div className="chart-box">
-              <div className="panel-title">Volume Comparativo na Semana (Seg–Dom)</div>
+              <div className="panel-title">
+                {lang === 'en'
+                  ? 'Weekly Demand Comparison (Mon–Sun)'
+                  : 'Volume Comparativo na Semana (Seg–Dom)'}
+              </div>
               <div className="bars-weekly">
                 {curveWeekly.map((d) => {
                   const isCurrent = d.dayIndex === currentClock.dayIndex;
@@ -4379,45 +4615,47 @@ export default function App() {
                               }))
                             }
                           />
-                          <span>24 horas</span>
+                          <span>{lang === 'en' ? '24 hours' : '24 horas'}</span>
                         </label>
                       </div>
 
                       <div className="schedule-controls">
                         <div className="day-chips">
-                          {WEEKDAYS_SHORT.map((dLabel, dIdx) => {
-                            const active = sched.activeDays.includes(dIdx);
-                            return (
-                              <button
-                                key={dLabel}
-                                type="button"
-                                className={`day-chip ${active ? 'active' : ''}`}
-                                onClick={() =>
-                                  setOperatingSchedules((prev) => {
-                                    const cur = prev[modeKey].activeDays;
-                                    const nextDays = active
-                                      ? cur.filter((x) => x !== dIdx)
-                                      : [...cur, dIdx].sort((a, b) => a - b);
-                                    return {
-                                      ...prev,
-                                      [modeKey]: {
-                                        ...prev[modeKey],
-                                        activeDays: nextDays,
-                                      },
-                                    };
-                                  })
-                                }
-                              >
-                                {dLabel}
-                              </button>
-                            );
-                          })}
+                          {(lang === 'en' ? WEEKDAYS_SHORT_EN : WEEKDAYS_SHORT).map(
+                            (dLabel, dIdx) => {
+                              const active = sched.activeDays.includes(dIdx);
+                              return (
+                                <button
+                                  key={dLabel}
+                                  type="button"
+                                  className={`day-chip ${active ? 'active' : ''}`}
+                                  onClick={() =>
+                                    setOperatingSchedules((prev) => {
+                                      const cur = prev[modeKey].activeDays;
+                                      const nextDays = active
+                                        ? cur.filter((x) => x !== dIdx)
+                                        : [...cur, dIdx].sort((a, b) => a - b);
+                                      return {
+                                        ...prev,
+                                        [modeKey]: {
+                                          ...prev[modeKey],
+                                          activeDays: nextDays,
+                                        },
+                                      };
+                                    })
+                                  }
+                                >
+                                  {dLabel}
+                                </button>
+                              );
+                            }
+                          )}
                         </div>
 
                         {!sched.is24h && (
                           <div className="schedule-hours">
                             <label className="hour-label">
-                              Início
+                              {lang === 'en' ? 'Start' : 'Início'}
                               <select
                                 className="comp-select"
                                 value={sched.startHour}
@@ -4439,7 +4677,7 @@ export default function App() {
                               </select>
                             </label>
                             <label className="hour-label">
-                              Fim
+                              {lang === 'en' ? 'End' : 'Fim'}
                               <select
                                 className="comp-select"
                                 value={sched.endHour}
@@ -4477,7 +4715,7 @@ export default function App() {
         <div className="modal-backdrop" onClick={() => setShowNewLineModal(false)}>
           <div className="modal-card modal-sm" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h2>Nova Linha de Transporte</h2>
+              <h2>{lang === 'en' ? 'New Transit Line' : 'Nova Linha de Transporte'}</h2>
               <button
                 className="btn-icon-only"
                 onClick={() => setShowNewLineModal(false)}
@@ -4487,10 +4725,11 @@ export default function App() {
             </div>
             <form onSubmit={handleCreateLine} className="modal-form">
               <label className="form-label">
-                Modal
+                {lang === 'en' ? 'Mode' : 'Modal'}
                 <div className="mode-grid-4">
                   {(Object.keys(LINE_MODE_SPECS) as LineMode[]).map((modeKey) => {
                     const spec = LINE_MODE_SPECS[modeKey];
+                    const shortLabel = getModeLabel(lang, modeKey, 'short');
                     return (
                       <button
                         key={modeKey}
@@ -4499,7 +4738,7 @@ export default function App() {
                         onClick={() => {
                           setNewLineMode(modeKey);
                           setNewLineCode(`${spec.defaultPrefix}${lines.length + 1}`);
-                          setNewLineName(`${spec.shortLabel} ${lines.length + 1}`);
+                          setNewLineName(`${shortLabel} ${lines.length + 1}`);
                           if (modeKey === 'metro') setNewLineWagons(6);
                           else if (modeKey === 'monorail') setNewLineWagons(4);
                           else if (modeKey === 'intercity') setNewLineWagons(6);
@@ -4507,21 +4746,23 @@ export default function App() {
                           else if (modeKey === 'trolleybus') setNewLineWagons(1);
                         }}
                       >
-                        <strong>{spec.shortLabel}</strong>
+                        <strong>{shortLabel}</strong>
                         <span className="mode-cap">
-                          {spec.trainCapacity} pax • Impl:{' '}
+                          {spec.trainCapacity} pax • {lang === 'en' ? 'Setup:' : 'Impl:'}{' '}
                           {formatCurrencyMillions(spec.implementationCostMillions)}
                         </span>
                       </button>
                     );
                   })}
                 </div>
-                <span className="muted">{LINE_MODE_SPECS[newLineMode].description}</span>
+                {lang === 'pt' && (
+                  <span className="muted">{LINE_MODE_SPECS[newLineMode].description}</span>
+                )}
               </label>
 
               <div className="form-row">
                 <label className="form-label">
-                  Código
+                  {lang === 'en' ? 'Code' : 'Código'}
                   <input
                     className="text-input"
                     value={newLineCode}
@@ -4531,7 +4772,7 @@ export default function App() {
                   />
                 </label>
                 <label className="form-label flex-1">
-                  Nome da Linha
+                  {lang === 'en' ? 'Line Name' : 'Nome da Linha'}
                   <input
                     className="text-input"
                     value={newLineName}
@@ -4543,7 +4784,7 @@ export default function App() {
 
               {newLineMode === 'intercity' && (
                 <label className="form-label">
-                  Categoria de Velocidade
+                  {lang === 'en' ? 'Speed Tier' : 'Categoria de Velocidade'}
                   <div className="mode-toggle">
                     {(Object.keys(INTERCITY_TIER_SPECS) as IntercitySpeedTier[]).map(
                       (tk) => (
@@ -4553,7 +4794,7 @@ export default function App() {
                           className={`mode-btn ${newLineIntercityTier === tk ? 'active' : ''}`}
                           onClick={() => setNewLineIntercityTier(tk)}
                         >
-                          {INTERCITY_TIER_SPECS[tk].label}
+                          {getIntercityTierLabel(lang, tk)}
                         </button>
                       )
                     )}
@@ -4563,16 +4804,28 @@ export default function App() {
 
               <label className="form-label">
                 {newLineMode === 'bus'
-                  ? 'Tipo de Ônibus'
+                  ? lang === 'en'
+                    ? 'Bus Type'
+                    : 'Tipo de Ônibus'
                   : newLineMode === 'brt'
-                    ? 'Veículo BRT'
+                    ? lang === 'en'
+                      ? 'BRT Vehicle'
+                      : 'Veículo BRT'
                     : newLineMode === 'trolleybus'
-                      ? 'Tipo de Trólebus'
+                      ? lang === 'en'
+                        ? 'Trolleybus Type'
+                        : 'Tipo de Trólebus'
                       : newLineMode === 'ferry'
-                        ? 'Embarcação'
+                        ? lang === 'en'
+                          ? 'Vessel Type'
+                          : 'Embarcação'
                         : newLineMode === 'cable_car'
-                          ? 'Capacidade da Cabine'
-                          : `Quantidade de Vagões (${newLineWagons} • ${getVehicleCapacity({ mode: newLineMode, wagons: newLineWagons, busType: newLineBusType, intercityTier: newLineIntercityTier }).toLocaleString('pt-BR')} pax)`}
+                          ? lang === 'en'
+                            ? 'Cabin Capacity'
+                            : 'Capacidade da Cabine'
+                          : lang === 'en'
+                            ? `Car Count (${newLineWagons} • ${getVehicleCapacity({ mode: newLineMode, wagons: newLineWagons, busType: newLineBusType, intercityTier: newLineIntercityTier }).toLocaleString('en-US')} pax)`
+                            : `Quantidade de Vagões (${newLineWagons} • ${getVehicleCapacity({ mode: newLineMode, wagons: newLineWagons, busType: newLineBusType, intercityTier: newLineIntercityTier }).toLocaleString('pt-BR')} pax)`}
                 {newLineMode === 'bus' ? (
                   <div className="mode-grid-4">
                     {(Object.keys(BUS_VEHICLE_SPECS) as BusVehicleType[])
@@ -4586,7 +4839,7 @@ export default function App() {
                             className={`mode-btn ${newLineBusType === bt ? 'active' : ''}`}
                             onClick={() => setNewLineBusType(bt)}
                           >
-                            <strong>{bSpec.label}</strong>
+                            <strong>{getBusTypeLabel(lang, bt, 'short')}</strong>
                             <span className="mode-cap">{bSpec.capacity} pax</span>
                           </button>
                         );
@@ -4595,8 +4848,8 @@ export default function App() {
                 ) : newLineMode === 'brt' ? (
                   <div className="mode-toggle">
                     {[
-                      { v: 1, label: 'Articulado 160' },
-                      { v: 2, label: 'Bi-art. 220' },
+                      { v: 1, label: lang === 'en' ? 'Articulated 160' : 'Articulado 160' },
+                      { v: 2, label: lang === 'en' ? 'Bi-Art. 220' : 'Bi-art. 220' },
                       { v: 3, label: 'Super 280' },
                     ].map((opt) => (
                       <button
@@ -4612,8 +4865,8 @@ export default function App() {
                 ) : newLineMode === 'trolleybus' ? (
                   <div className="mode-toggle">
                     {[
-                      { v: 1, label: 'Padrão 95 pax' },
-                      { v: 2, label: 'Articulado 165 pax' },
+                      { v: 1, label: lang === 'en' ? 'Standard 95 pax' : 'Padrão 95 pax' },
+                      { v: 2, label: lang === 'en' ? 'Articulated 165 pax' : 'Articulado 165 pax' },
                     ].map((opt) => (
                       <button
                         key={opt.v}
@@ -4628,8 +4881,8 @@ export default function App() {
                 ) : newLineMode === 'ferry' ? (
                   <div className="mode-toggle">
                     {[
-                      { v: 1, label: 'Lancha 180' },
-                      { v: 2, label: 'Barca 320' },
+                      { v: 1, label: lang === 'en' ? 'Fast Boat 180' : 'Lancha 180' },
+                      { v: 2, label: lang === 'en' ? 'Waterbus 320' : 'Barca 320' },
                       { v: 3, label: 'Ferry 550' },
                     ].map((opt) => (
                       <button
@@ -4647,7 +4900,7 @@ export default function App() {
                     {[
                       { v: 1, label: '8 pax' },
                       { v: 2, label: '15 pax' },
-                      { v: 3, label: 'Dupla 30 pax' },
+                      { v: 3, label: lang === 'en' ? 'Double 30 pax' : 'Dupla 30 pax' },
                     ].map((opt) => (
                       <button
                         key={opt.v}
@@ -4686,7 +4939,7 @@ export default function App() {
               </label>
 
               <label className="form-label">
-                Cor da Linha
+                {lang === 'en' ? 'Line Color' : 'Cor da Linha'}
                 <div className="color-picker-row">
                   {LINE_COLORS.map((c) => (
                     <button
@@ -4706,12 +4959,12 @@ export default function App() {
                   className="btn btn-ghost"
                   onClick={() => setShowNewLineModal(false)}
                 >
-                  Cancelar
+                  {lang === 'en' ? 'Cancel' : 'Cancelar'}
                 </button>
                 <button type="submit" className="btn btn-primary">
                   {newLineMode === 'bus'
-                    ? `Criar Linha (-${formatCurrencyMillions(LINE_MODE_SPECS[newLineMode].implementationCostMillions)})`
-                    : `Criar Linha Bi-direcional (-${formatCurrencyMillions(LINE_MODE_SPECS[newLineMode].implementationCostMillions)})`}
+                    ? `${lang === 'en' ? 'Create Line' : 'Criar Linha'} (-${formatCurrencyMillions(LINE_MODE_SPECS[newLineMode].implementationCostMillions)})`
+                    : `${lang === 'en' ? 'Create Two-Way Line' : 'Criar Linha Bi-direcional'} (-${formatCurrencyMillions(LINE_MODE_SPECS[newLineMode].implementationCostMillions)})`}
                 </button>
               </div>
             </form>
@@ -4839,14 +5092,27 @@ export default function App() {
               setDifficultyMode(mode);
               showToast(
                 mode === 'realistic'
-                  ? 'Modo Realista ativado: crises e clima dinâmicos.'
-                  : 'Modo Livre/Relaxado ativado: sem crises automáticas.'
+                  ? lang === 'en'
+                    ? 'Realistic Mode enabled: dynamic crises & weather.'
+                    : 'Modo Realista ativado: crises e clima dinâmicos.'
+                  : lang === 'en'
+                    ? 'Free/Relaxed Mode enabled: automatic crises disabled.'
+                    : 'Modo Livre/Relaxado ativado: sem crises automáticas.'
               );
             }}
             activeEvent={activeEvent}
             onToggleEvent={(ev) => {
               setActiveEvent(ev);
-              showToast(ev ? `Evento "${ev.title}" ativado!` : "Evento encerrado.");
+              if (ev) {
+                const evText = getLocalizedEventText(ev, lang);
+                showToast(
+                  lang === 'en'
+                    ? `Event "${evText.title}" activated!`
+                    : `Evento "${evText.title}" ativado!`
+                );
+              } else {
+                showToast(lang === 'en' ? 'Event ended.' : 'Evento encerrado.');
+              }
             }}
             onFocusPole={handleFocusPole}
             savedMaps={savedMaps}
@@ -4879,6 +5145,7 @@ export default function App() {
 
         {showNetworkHub && (
           <NetworkHubModal
+            lang={lang}
             city={currentCity}
             clock={currentClock}
             activeTab={networkTab}

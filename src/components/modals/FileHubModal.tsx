@@ -98,7 +98,8 @@ export default function FileHubModal({
             className={`dossier-tab ${activeTab === 'new_map' ? 'active' : ''}`}
             onClick={() => onTabChange('new_map')}
           >
-            <Building2 size={12} className="inline-icon" /> Novo Mapa / Buscar Cidade
+            <Building2 size={12} className="inline-icon" />{' '}
+            {lang === 'en' ? 'New Map / Search City' : 'Novo Mapa / Buscar Cidade'}
           </button>
         </div>
 
@@ -106,19 +107,23 @@ export default function FileHubModal({
           <div className="modal-form">
             <div className="export-import-row">
               <button className="btn btn-xs btn-primary" onClick={onSaveNetwork}>
-                <Save size={12} /> Salvar no Servidor
+                <Save size={12} />{' '}
+                {lang === 'en' ? 'Save in Browser' : 'Salvar no Navegador'}
               </button>
               <button className="btn btn-xs btn-ghost" onClick={onExportJson}>
-                <Download size={12} /> Exportar Jogo (.json)
+                <Download size={12} />{' '}
+                {lang === 'en' ? 'Export Game (.json)' : 'Exportar Jogo (.json)'}
               </button>
               <button className="btn btn-xs btn-ghost" onClick={onExportGeoJson}>
-                <Download size={12} /> Exportar GeoJSON
+                <Download size={12} />{' '}
+                {lang === 'en' ? 'Export GeoJSON' : 'Exportar GeoJSON'}
               </button>
               <button
                 className="btn btn-xs btn-ghost"
                 onClick={() => importInputRef.current?.click()}
               >
-                <Upload size={12} /> Importar (.json)
+                <Upload size={12} />{' '}
+                {lang === 'en' ? 'Import (.json)' : 'Importar (.json)'}
               </button>
               <input
                 ref={importInputRef}
@@ -131,8 +136,17 @@ export default function FileHubModal({
 
             {savedMaps.length === 0 ? (
               <p className="muted">
-                Nenhum mapa salvo no servidor ainda. Clique em{' '}
-                <strong>Salvar no Servidor</strong> ou exporte um arquivo `.json`.
+                {lang === 'en' ? (
+                  <>
+                    No saved maps yet. Click <strong>Save in Browser</strong> or export a
+                    `.json` file.
+                  </>
+                ) : (
+                  <>
+                    Nenhum mapa salvo ainda. Clique em{' '}
+                    <strong>Salvar no Navegador</strong> ou exporte um arquivo `.json`.
+                  </>
+                )}
               </p>
             ) : (
               <div className="saves-list">
@@ -141,7 +155,10 @@ export default function FileHubModal({
                     <div>
                       <strong>{s.name}</strong>
                       <div className="muted">
-                        {s.cityName} • {new Date(s.updatedAt).toLocaleString('pt-BR')}
+                        {s.cityName} •{' '}
+                        {new Date(s.updatedAt).toLocaleString(
+                          lang === 'en' ? 'en-US' : 'pt-BR'
+                        )}
                       </div>
                     </div>
                     <div className="save-item-actions">
@@ -149,7 +166,7 @@ export default function FileHubModal({
                         className="btn btn-xs btn-primary"
                         onClick={() => onLoadSave(s)}
                       >
-                        Carregar
+                        {lang === 'en' ? 'Load' : 'Carregar'}
                       </button>
                       <button
                         className="btn btn-xs btn-danger"
@@ -169,7 +186,11 @@ export default function FileHubModal({
               <input
                 type="text"
                 className="text-input"
-                placeholder="Buscar qualquer cidade no OpenStreetMap (ex: Sorocaba, Tóquio, Lisboa)..."
+                placeholder={
+                  lang === 'en'
+                    ? 'Search any city on OpenStreetMap (e.g. Tokyo, London, Lisbon)...'
+                    : 'Buscar qualquer cidade no OpenStreetMap (ex: Sorocaba, Tóquio, Lisboa)...'
+                }
                 value={citySearchQuery}
                 onChange={(e) => onCitySearchQueryChange(e.target.value)}
               />
@@ -179,7 +200,13 @@ export default function FileHubModal({
                 disabled={isSearchingCity || isBuildingCustomCity}
               >
                 <Search size={14} />
-                {isSearchingCity ? 'Buscando...' : 'Buscar'}
+                {isSearchingCity
+                  ? lang === 'en'
+                    ? 'Searching...'
+                    : 'Buscando...'
+                  : lang === 'en'
+                    ? 'Search'
+                    : 'Buscar'}
               </button>
             </form>
 
@@ -217,7 +244,8 @@ export default function FileHubModal({
                   </div>
                   <p className="city-desc">{city.description}</p>
                   <div className="city-budget">
-                    Verba inicial: {formatCurrencyMillions(city.initialBudgetMillions)}
+                    {lang === 'en' ? 'Initial budget:' : 'Verba inicial:'}{' '}
+                    {formatCurrencyMillions(city.initialBudgetMillions)}
                   </div>
                 </button>
               ))}

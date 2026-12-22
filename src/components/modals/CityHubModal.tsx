@@ -26,6 +26,7 @@ import { formatCurrencyMillions } from '../../utils/geo';
 import type { Language } from '../../utils/i18n';
 import {
   CITY_EVENT_CATALOG,
+  getLocalizedEventText,
   type CityEvent,
   type CityEventType,
   type CityGoal,
@@ -361,6 +362,7 @@ export default function CityHubModal({
               {(Object.keys(CITY_EVENT_CATALOG) as CityEventType[]).map((evKey) => {
                 const ev = CITY_EVENT_CATALOG[evKey];
                 const isActive = activeEvent?.id === ev.id;
+                const evText = getLocalizedEventText(ev, lang);
                 return (
                   <button
                     key={ev.id}
@@ -368,12 +370,12 @@ export default function CityHubModal({
                     onClick={() => onToggleEvent(isActive ? null : ev)}
                   >
                     <div className="pole-card-head">
-                      <strong>{ev.title}</strong>
+                      <strong>{evText.title}</strong>
                       <span className="pole-cat">
                         {isActive ? (isEn ? 'ACTIVE' : 'ATIVO') : isEn ? 'TRIGGER' : 'ATIVAR'}
                       </span>
                     </div>
-                    <p className="pole-desc">{ev.description}</p>
+                    <p className="pole-desc">{evText.description}</p>
                   </button>
                 );
               })}

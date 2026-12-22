@@ -11,6 +11,7 @@ import {
   type TransitLine,
 } from '../../shared/types';
 import { calculateSegmentCostMillions, haversineDistanceKm } from './geo';
+import { getElevationLabel, type Language } from './i18n';
 
 export interface SuggestedCorridor {
   id: string;
@@ -32,7 +33,8 @@ export interface SuggestedCorridor {
 export function suggestSmartCorridor(
   city: CityPreset,
   stations: Station[],
-  lines: TransitLine[]
+  lines: TransitLine[],
+  lang: Language = 'pt'
 ): SuggestedCorridor | null {
   if (city.poles.length < 2) return null;
 
@@ -140,6 +142,9 @@ export function suggestSmartCorridor(
     totalDistanceKm: Number(totalDistanceKm.toFixed(1)),
     estimatedCostMillions,
     estimatedDailyTrips: totalTrips,
-    reason: `${uncoveredCount} polo(s) com alta demanda sem cobertura direta • ${ELEVATION_SPECS[elevation].shortLabel}`,
+    reason:
+      lang === 'en'
+        ? `${uncoveredCount} high-demand hub(s) without direct coverage • ${getElevationLabel('en', elevation, 'short')}`
+        : `${uncoveredCount} polo(s) com alta demanda sem cobertura direta • ${ELEVATION_SPECS[elevation].shortLabel}`,
   };
 }

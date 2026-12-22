@@ -3,9 +3,7 @@ import L from 'leaflet';
 import {
   DEFAULT_OPERATING_SCHEDULES,
   DEFAULT_TARIFF_CONFIG,
-  ELEVATION_SPECS,
   LINE_MODE_SPECS,
-  STATION_KIND_SPECS,
   type CityPole,
   type CityPreset,
   type LineMode,
@@ -18,6 +16,12 @@ import {
 } from '../../shared/types';
 import { calculateSegmentCostMillions, haversineDistanceKm } from '../utils/geo';
 import type { CityEvent } from '../utils/eventsAndGoals';
+import {
+  getElevationLabel,
+  getModeLabel,
+  getStationKindLabel,
+  type Language,
+} from '../utils/i18n';
 import { getSegmentPoiCostFactor } from '../utils/poiEngine';
 import {
   computeSimulationSnapshot,
@@ -39,6 +43,7 @@ function escapeHtml(raw: string): string {
 }
 
 interface MetroMapProps {
+  lang?: Language;
   center: [number, number];
   zoom: number;
   cityKey: string;
@@ -82,6 +87,7 @@ interface MetroMapProps {
 }
 
 export function MetroMap({
+  lang = 'pt',
   center,
   zoom,
   cityKey,
@@ -151,6 +157,7 @@ export function MetroMap({
 
   // Latest props in refs for event handlers & animation loop
   const propsRef = useRef({
+    lang,
     currentCity,
     tool,
     catchmentRadiusMeters,
@@ -178,6 +185,7 @@ export function MetroMap({
     onLiveStatsUpdate,
   });
   propsRef.current = {
+    lang,
     currentCity,
     tool,
     catchmentRadiusMeters,
@@ -335,12 +343,12 @@ export function MetroMap({
         interactive: true,
       });
       marker.bindTooltip(
-        `<strong>${pole.name}</strong><br/>${pole.description}<br/><em>~${pole.dailyTripsGenerated.toLocaleString('pt-BR')} viagens/dia</em>`,
+        `<strong>${pole.name}</strong><br/>${pole.description}<br/><em>~${pole.dailyTripsGenerated.toLocaleString(lang === 'en' ? 'en-US' : 'pt-BR')} ${lang === 'en' ? 'trips/day' : 'viagens/dia'}</em>`,
         { direction: 'top' }
       );
       marker.addTo(polesLayer);
     }
-  }, [cityPoles]);
+  }, [cityPoles, lang]);
 
   // Focus map on a selected pole from the City Dossier
   useEffect(() => {
@@ -525,7 +533,7 @@ export function MetroMap({
           segPolys.push(topLine);
 
           topLine.bindTooltip(
-            `<strong>${escapeHtml(line.code)} — ${escapeHtml(line.name)}</strong><br/>${escapeHtml(from.name)} ${arrowSym} ${escapeHtml(to.name)}<br/>Elevado • ${seg.distanceKm.toFixed(2)} km`,
+            `<strong>${escapeHtml(line.code)} — ${escapeHtml(line.name)}</strong><br/>${escapeHtml(from.name)} ${arrowSym} ${escapeHtml(to.name)}<br/>${escapeHtml(getElevationLabel(lang, 'elevated', 'short'))} • ${seg.distanceKm.toFixed(2)} km`,
             { sticky: true }
           );
           interactiveLine = topLine;
@@ -550,7 +558,7 @@ export function MetroMap({
           segPolys.push(tunnelLine);
 
           tunnelLine.bindTooltip(
-            `<strong>${escapeHtml(line.code)} — ${escapeHtml(line.name)}</strong><br/>${escapeHtml(from.name)} ⇄ ${escapeHtml(to.name)}<br/>Subterrâneo • ${seg.distanceKm.toFixed(2)} km`,
+            `<strong>${escapeHtml(line.code)} — ${escapeHtml(line.name)}</strong><br/>${escapeHtml(from.name)} ⇄ ${escapeHtml(to.name)}<br/>${escapeHtml(getElevationLabel(lang, 'underground', 'short'))} • ${seg.distanceKm.toFixed(2)} km`,
             { sticky: true }
           );
           interactiveLine = tunnelLine;
@@ -575,7 +583,7 @@ export function MetroMap({
           segPolys.push(cableLine);
 
           cableLine.bindTooltip(
-            `<strong>${escapeHtml(line.code)} — ${escapeHtml(line.name)}</strong><br/>${escapeHtml(from.name)} ⇄ ${escapeHtml(to.name)}<br/>Cabo Aéreo (Teleférico) • ${seg.distanceKm.toFixed(2)} km`,
+            `<strong>${escapeHtml(line.code)} — ${escapeHtml(line.name)}</strong><br/>${escapeHtml(from.name)} ⇄ ${escapeHtml(to.name)}<br/>${escapeHtml(getElevationLabel(lang, 'aerial', 'full'))} • ${seg.distanceKm.toFixed(2)} km`,
             { sticky: true }
           );
           interactiveLine = cableLine;
@@ -600,7 +608,7 @@ export function MetroMap({
           segPolys.push(ferryLine);
 
           ferryLine.bindTooltip(
-            `<strong>${escapeHtml(line.code)} — ${escapeHtml(line.name)}</strong><br/>${escapeHtml(from.name)} ⇄ ${escapeHtml(to.name)}<br/>Hidrovia (Balsa/Barca) • ${seg.distanceKm.toFixed(2)} km`,
+            `<strong>${escapeHtml(line.code)} — ${escapeHtml(line.name)}</strong><br/>${escapeHtml(from.name)} ⇄ ${escapeHtml(to.name)}<br/>${lang === 'en' ? 'Waterway (Ferry)' : 'Hidrovia (Balsa/Barca)'} • ${seg.distanceKm.toFixed(2)} km`,
             { sticky: true }
           );
           interactiveLine = ferryLine;
@@ -624,7 +632,7 @@ export function MetroMap({
           segPolys.push(streetLine);
 
           streetLine.bindTooltip(
-            `<strong>${escapeHtml(line.code)} — ${escapeHtml(line.name)}</strong><br/>${escapeHtml(from.name)} ${arrowSym} ${escapeHtml(to.name)}<br/>Nível da Rua${isBus ? ' (Sentido Único)' : ''} • ${seg.distanceKm.toFixed(2)} km`,
+            `<strong>${escapeHtml(line.code)} — ${escapeHtml(line.name)}</strong><br/>${escapeHtml(from.name)} ${arrowSym} ${escapeHtml(to.name)}<br/>${escapeHtml(getElevationLabel(lang, 'street', 'full'))}${isBus ? (lang === 'en' ? ' (One-Way)' : ' (Sentido Único)') : ''} • ${seg.distanceKm.toFixed(2)} km`,
             { sticky: true }
           );
           interactiveLine = streetLine;
@@ -753,7 +761,7 @@ export function MetroMap({
         });
       }
 
-      const kindLabel = STATION_KIND_SPECS[station.kind ?? 'standard'].label;
+      const kindLabel = getStationKindLabel(lang, station.kind ?? 'standard');
       marker.bindTooltip(
         `<strong>${escapeHtml(station.name)}</strong><br/>${escapeHtml(kindLabel)}${modesTag ? ` (${escapeHtml(modesTag)})` : ''}`,
         { direction: 'top', offset: [0, -10] }
@@ -778,7 +786,7 @@ export function MetroMap({
             costFactor,
             propsRef.current.activeLine?.intercityTier
           );
-          const elevSpec = ELEVATION_SPECS[activeElevation];
+          const elevLabelText = getElevationLabel(lang, activeElevation, 'full');
 
           const preview = L.polyline(
             [
@@ -795,7 +803,7 @@ export function MetroMap({
 
           preview
             .bindTooltip(
-              `<strong>${connectOrigin.name} ⇄ ${station.name}</strong><br/>${elevSpec.label} • ${dist.toFixed(2)} km • R$ ${cost.toFixed(1)} mi`,
+              `<strong>${connectOrigin.name} ⇄ ${station.name}</strong><br/>${elevLabelText} • ${dist.toFixed(2)} km • R$ ${cost.toFixed(1)} mi`,
               { permanent: true, direction: 'top', className: 'preview-tooltip' }
             )
             .openTooltip();
@@ -890,10 +898,15 @@ export function MetroMap({
             zIndexOffset: 950,
           }).addTo(previewLayer);
 
-          m.bindTooltip('Arraste para mover • Duplo clique / direito remove', {
-            direction: 'top',
-            offset: [0, -8],
-          });
+          m.bindTooltip(
+            lang === 'en'
+              ? 'Drag to move • Double-click / right-click removes'
+              : 'Arraste para mover • Duplo clique / direito remove',
+            {
+              direction: 'top',
+              offset: [0, -8],
+            }
+          );
 
           m.on('drag', () => {
             const pos = m.getLatLng();
@@ -935,10 +948,15 @@ export function MetroMap({
             icon: addIcon,
             zIndexOffset: 920,
           }).addTo(previewLayer);
-          addMarker.bindTooltip('Clique para adicionar ponto de curva', {
-            direction: 'top',
-            offset: [0, -8],
-          });
+          addMarker.bindTooltip(
+            lang === 'en'
+              ? 'Click to add curve waypoint'
+              : 'Clique para adicionar ponto de curva',
+            {
+              direction: 'top',
+              offset: [0, -8],
+            }
+          );
           addMarker.on('click', (ev: L.LeafletMouseEvent) => {
             L.DomEvent.stopPropagation(ev);
             const nextWps = [...wps];
@@ -959,6 +977,7 @@ export function MetroMap({
     highlightedRouteStationIds,
     pendingWaypoints,
     showStationLabels,
+    lang,
   ]);
 
   // Render demand heatmap layer when toggled on
@@ -1068,10 +1087,13 @@ export function MetroMap({
         const queue = snapshot.stationQueues[stationId];
         const st = stationsById.get(stationId);
         if (st) {
-          const kindLabel = STATION_KIND_SPECS[st.kind ?? 'standard'].label;
+          const curLang = propsRef.current.lang;
+          const kindLabel = getStationKindLabel(curLang, st.kind ?? 'standard');
           const waitText =
             queue && queue.waitingCount > 0
-              ? `<br/>${queue.waitingCount} esperando embarque`
+              ? curLang === 'en'
+                ? `<br/>${queue.waitingCount} waiting to board`
+                : `<br/>${queue.waitingCount} esperando embarque`
               : '';
           marker.setTooltipContent(`<strong>${escapeHtml(st.name)}</strong><br/>${escapeHtml(kindLabel)}${waitText}`);
         }
@@ -1213,15 +1235,22 @@ export function MetroMap({
             }
           }
 
-          const elevLabel = ELEVATION_SPECS[train.elevation].label;
-          const modeLabel = LINE_MODE_SPECS[train.mode].shortLabel;
+          const curLang = propsRef.current.lang;
+          const elevLabel = getElevationLabel(curLang, train.elevation, 'full');
+          const modeLabel = getModeLabel(curLang, train.mode, 'short');
           const status = train.isDwelling
-            ? `Embarque em ${train.nextStationName}`
-            : `Próx: ${train.nextStationName}`;
+            ? curLang === 'en'
+              ? `Boarding at ${train.nextStationName}`
+              : `Embarque em ${train.nextStationName}`
+            : curLang === 'en'
+              ? `Next: ${train.nextStationName}`
+              : `Próx: ${train.nextStationName}`;
           const occPct = Math.round(
             (train.passengersOnBoard / Math.max(1, train.capacity)) * 100
           );
-          const infoHtml = `<strong>${escapeHtml(train.lineCode)} (${escapeHtml(modeLabel)}) ${dirArrow}</strong><br/>Passageiros: <strong>${train.passengersOnBoard} / ${train.capacity}</strong> (${occPct}%)<br/>Sentido: ${escapeHtml(train.terminusName)}<br/>${escapeHtml(status)} • ${escapeHtml(elevLabel)}`;
+          const paxWord = curLang === 'en' ? 'Passengers' : 'Passageiros';
+          const dirWord = curLang === 'en' ? 'Bound for' : 'Sentido';
+          const infoHtml = `<strong>${escapeHtml(train.lineCode)} (${escapeHtml(modeLabel)}) ${dirArrow}</strong><br/>${paxWord}: <strong>${train.passengersOnBoard} / ${train.capacity}</strong> (${occPct}%)<br/>${dirWord}: ${escapeHtml(train.terminusName)}<br/>${escapeHtml(status)} • ${escapeHtml(elevLabel)}`;
           marker.setTooltipContent(infoHtml);
           marker.setPopupContent(infoHtml);
         }

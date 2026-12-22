@@ -1,7 +1,9 @@
 import type { CityPreset, PoiCategory, Station } from '../../shared/types';
 import { haversineDistanceKm } from './geo';
+import type { Language } from './i18n';
 
 export const WEEKDAYS_SHORT = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'] as const;
+export const WEEKDAYS_SHORT_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 export const WEEKDAYS_FULL = [
   'Segunda',
   'Terça',
@@ -10,6 +12,15 @@ export const WEEKDAYS_FULL = [
   'Sexta',
   'Sábado',
   'Domingo',
+] as const;
+export const WEEKDAYS_FULL_EN = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
 ] as const;
 
 export const MONTHS_SHORT = [
@@ -26,6 +37,25 @@ export const MONTHS_SHORT = [
   'Nov',
   'Dez',
 ] as const;
+
+export const MONTHS_SHORT_EN = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+export function getMonthShort(monthIndex: number, lang: Language = 'pt'): string {
+  return (lang === 'en' ? MONTHS_SHORT_EN : MONTHS_SHORT)[monthIndex] ?? 'Jan';
+}
 
 export const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
 
@@ -75,10 +105,11 @@ export function getSimMinutesPerRealSecond(simSpeed: number): number {
 export function getCalendarHoliday(
   monthIndex: number,
   dayOfMonth: number,
-  cityId?: string
+  cityId?: string,
+  lang: Language = 'pt'
 ): string | null {
   const key = `${monthIndex + 1}-${dayOfMonth}`;
-  const NATIONAL: Record<string, string> = {
+  const NATIONAL_PT: Record<string, string> = {
     '1-1': 'Confraternização Universal',
     '2-15': 'Carnaval',
     '2-16': 'Carnaval',
@@ -92,13 +123,36 @@ export function getCalendarHoliday(
     '11-20': 'Consciência Negra',
     '12-25': 'Natal',
   };
-  if (NATIONAL[key]) return NATIONAL[key];
+  const NATIONAL_EN: Record<string, string> = {
+    '1-1': "New Year's Day",
+    '2-15': 'Carnival',
+    '2-16': 'Carnival',
+    '4-21': 'Tiradentes Day',
+    '5-1': 'Labor Day',
+    '6-4': 'Corpus Christi',
+    '9-7': 'Independence Day',
+    '10-12': 'Our Lady of Aparecida',
+    '11-2': "All Souls' Day",
+    '11-15': 'Republic Proclamation',
+    '11-20': 'Black Consciousness Day',
+    '12-25': 'Christmas Day',
+  };
+  const national = lang === 'en' ? NATIONAL_EN[key] : NATIONAL_PT[key];
+  if (national) return national;
 
   // Local municipal holidays
-  if (cityId === 'sao-paulo' && key === '1-25') return 'Aniversário de São Paulo';
-  if (cityId === 'campinas' && key === '7-14') return 'Aniversário de Campinas';
-  if (cityId === 'curitiba' && key === '3-29') return 'Aniversário de Curitiba';
-  if (cityId === 'rio-de-janeiro' && key === '1-20') return 'São Sebastião (RJ)';
+  if (cityId === 'sao-paulo' && key === '1-25') {
+    return lang === 'en' ? 'São Paulo Anniversary' : 'Aniversário de São Paulo';
+  }
+  if (cityId === 'campinas' && key === '7-14') {
+    return lang === 'en' ? 'Campinas Anniversary' : 'Aniversário de Campinas';
+  }
+  if (cityId === 'curitiba' && key === '3-29') {
+    return lang === 'en' ? 'Curitiba Anniversary' : 'Aniversário de Curitiba';
+  }
+  if (cityId === 'rio-de-janeiro' && key === '1-20') {
+    return lang === 'en' ? 'St. Sebastian Day (Rio)' : 'São Sebastião (RJ)';
+  }
   return null;
 }
 
@@ -129,7 +183,11 @@ export function getModeSeasonalFactor(
   return factor;
 }
 
-export function parseYearMinutes(yearMinutes: number, cityId?: string): ParsedClock {
+export function parseYearMinutes(
+  yearMinutes: number,
+  cityId?: string,
+  lang: Language = 'pt'
+): ParsedClock {
   const normalized =
     ((Math.floor(yearMinutes) % MINUTES_PER_YEAR) + MINUTES_PER_YEAR) %
     MINUTES_PER_YEAR;
@@ -145,14 +203,14 @@ export function parseYearMinutes(yearMinutes: number, cityId?: string): ParsedCl
     monthIndex += 1;
   }
   const dayOfMonth = remaining + 1;
-  const monthShort = MONTHS_SHORT[monthIndex];
+  const monthShort = getMonthShort(monthIndex, lang);
   const formattedDate = `${String(dayOfMonth).padStart(2, '0')} ${monthShort}`;
 
   // Offset +3 so dayOfYear 60 (02 Mar) is Monday (dayIndex 0)
   const dayIndex = (dayOfYear + 3) % 7;
   const formattedTime = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 
-  const holidayName = getCalendarHoliday(monthIndex, dayOfMonth, cityId);
+  const holidayName = getCalendarHoliday(monthIndex, dayOfMonth, cityId, lang);
 
   return {
     dayOfYear,
@@ -161,22 +219,30 @@ export function parseYearMinutes(yearMinutes: number, cityId?: string): ParsedCl
     dayOfMonth,
     formattedDate,
     dayIndex,
-    dayShort: WEEKDAYS_SHORT[dayIndex],
-    dayFull: WEEKDAYS_FULL[dayIndex],
+    dayShort: (lang === 'en' ? WEEKDAYS_SHORT_EN : WEEKDAYS_SHORT)[dayIndex],
+    dayFull: (lang === 'en' ? WEEKDAYS_FULL_EN : WEEKDAYS_FULL)[dayIndex],
     hour,
     minute,
     formattedTime,
-    periodLabel: holidayName ? `Feriado: ${holidayName}` : getPeriodLabel(dayIndex, hour),
-    seasonLabel: getSeasonLabel(monthIndex),
+    periodLabel: holidayName
+      ? `${lang === 'en' ? 'Holiday' : 'Feriado'}: ${holidayName}`
+      : getPeriodLabel(dayIndex, hour, lang),
+    seasonLabel: getSeasonLabel(monthIndex, lang),
     holidayName,
   };
 }
 
-export function getSeasonLabel(monthIndex: number): string {
-  if (monthIndex === 0 || monthIndex === 6) return 'Férias Escolares';
-  if (monthIndex === 11) return 'Compras de Fim de Ano';
-  if (monthIndex === 1) return 'Retorno / Carnaval';
-  return 'Período Regular';
+export function getSeasonLabel(monthIndex: number, lang: Language = 'pt'): string {
+  if (monthIndex === 0 || monthIndex === 6) {
+    return lang === 'en' ? 'School Holidays' : 'Férias Escolares';
+  }
+  if (monthIndex === 11) {
+    return lang === 'en' ? 'Year-End Shopping' : 'Compras de Fim de Ano';
+  }
+  if (monthIndex === 1) {
+    return lang === 'en' ? 'Back to School / Carnival' : 'Retorno / Carnaval';
+  }
+  return lang === 'en' ? 'Regular Season' : 'Período Regular';
 }
 
 export function getMonthSeasonalFactor(monthIndex: number): number {
@@ -209,15 +275,35 @@ export function getPoiSeasonalFactor(category: PoiCategory, monthIndex: number):
   return 1.0;
 }
 
-export function getPeriodLabel(dayIndex: number, hour: number): string {
-  if (hour >= 0 && hour < 5) return 'Madrugada';
-  if (dayIndex === 6) return hour >= 10 && hour <= 18 ? 'Domingo (Lazer)' : 'Domingo';
-  if (dayIndex === 5) return hour >= 10 && hour <= 17 ? 'Sábado (Comércio)' : 'Sábado';
-  if (hour >= 7 && hour <= 9) return 'Pico da Manhã';
-  if (hour >= 12 && hour <= 14) return 'Almoço';
-  if (hour >= 17 && hour <= 19) return 'Pico da Tarde';
-  if (hour >= 20) return 'Noturno';
-  return 'Horário Comercial';
+export function getPeriodLabel(
+  dayIndex: number,
+  hour: number,
+  lang: Language = 'pt'
+): string {
+  if (hour >= 0 && hour < 5) return lang === 'en' ? 'Late Night' : 'Madrugada';
+  if (dayIndex === 6) {
+    return hour >= 10 && hour <= 18
+      ? lang === 'en'
+        ? 'Sunday (Leisure)'
+        : 'Domingo (Lazer)'
+      : lang === 'en'
+        ? 'Sunday'
+        : 'Domingo';
+  }
+  if (dayIndex === 5) {
+    return hour >= 10 && hour <= 17
+      ? lang === 'en'
+        ? 'Saturday (Retail)'
+        : 'Sábado (Comércio)'
+      : lang === 'en'
+        ? 'Saturday'
+        : 'Sábado';
+  }
+  if (hour >= 7 && hour <= 9) return lang === 'en' ? 'Morning Peak' : 'Pico da Manhã';
+  if (hour >= 12 && hour <= 14) return lang === 'en' ? 'Lunch Hour' : 'Almoço';
+  if (hour >= 17 && hour <= 19) return lang === 'en' ? 'Evening Peak' : 'Pico da Tarde';
+  if (hour >= 20) return lang === 'en' ? 'Night' : 'Noturno';
+  return lang === 'en' ? 'Business Hours' : 'Horário Comercial';
 }
 
 // Hourly baseline curves (0..23h)
@@ -317,10 +403,12 @@ export function compute24hDemandProfile(
 export function computeWeeklyDemandProfile(
   city: CityPreset,
   stations: Station[],
-  monthIndex = 2
+  monthIndex = 2,
+  lang: Language = 'pt'
 ): Array<{ dayIndex: number; dayShort: string; relativePct: number }> {
   const monthFactor = getMonthSeasonalFactor(monthIndex);
-  return WEEKDAYS_SHORT.map((dayShort, idx) => {
+  const days = lang === 'en' ? WEEKDAYS_SHORT_EN : WEEKDAYS_SHORT;
+  return days.map((dayShort, idx) => {
     const base = DAY_VOLUME_FACTOR[idx] * monthFactor;
     let poleBias = 1.0;
     if (stations.length > 0 && city.poles.length > 0) {

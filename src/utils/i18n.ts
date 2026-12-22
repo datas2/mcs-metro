@@ -1,7 +1,11 @@
 import {
+  BUS_VEHICLE_SPECS,
   ELEVATION_SPECS,
+  INTERCITY_TIER_SPECS,
   LINE_MODE_SPECS,
   STATION_KIND_SPECS,
+  type BusVehicleType,
+  type IntercitySpeedTier,
   type LineMode,
   type StationKind,
   type TrackElevation,
@@ -59,6 +63,48 @@ export const STATION_KIND_LABELS_EN: Record<StationKind, string> = {
   regional_station: 'Regional Station',
   terminal: 'Hub Terminal',
 };
+
+export const BUS_TYPE_LABELS_EN: Record<BusVehicleType, { label: string; short: string }> = {
+  micro: { label: 'Minibus', short: 'Minibus' },
+  conventional: { label: 'Conventional Bus', short: 'Conventional' },
+  biarticulated: { label: 'Bi-Articulated Bus', short: 'Bi-Articulated' },
+  brt: { label: 'Express BRT', short: 'Express BRT' },
+};
+
+export const INTERCITY_TIER_LABELS_EN: Record<IntercitySpeedTier, string> = {
+  medium: 'Medium-Speed (160 km/h)',
+  high: 'High-Speed (300 km/h)',
+  ultra: 'Ultra-High-Speed (450 km/h)',
+};
+
+export function getBusTypeLabel(
+  lang: Language,
+  busType: BusVehicleType,
+  variant: 'short' | 'label' = 'label'
+): string {
+  if (lang === 'en') return BUS_TYPE_LABELS_EN[busType][variant];
+  return BUS_VEHICLE_SPECS[busType].label;
+}
+
+export function getIntercityTierLabel(
+  lang: Language,
+  tier: IntercitySpeedTier
+): string {
+  if (lang === 'en') return INTERCITY_TIER_LABELS_EN[tier];
+  return INTERCITY_TIER_SPECS[tier].label;
+}
+
+export function getTerrainLabel(lang: Language, terrain: string): string {
+  if (lang !== 'en') return terrain;
+  const map: Record<string, string> = {
+    'Planície / Baixo Relevo': 'Flat / Lowland',
+    'Planalto / Ondulado': 'Plateau / Rolling Hills',
+    'Serras / Morros': 'Mountainous / Steep Hills',
+    'Litoral / Ilhas / Planície': 'Coastal / Islands / Flat',
+    'Urbano / Misto': 'Urban / Mixed',
+  };
+  return map[terrain] ?? terrain;
+}
 
 export function getModeLabel(
   lang: Language,

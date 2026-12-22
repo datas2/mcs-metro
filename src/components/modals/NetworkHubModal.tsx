@@ -1,6 +1,7 @@
 import { BarChart3, Navigation, X } from 'lucide-react';
 import { LINE_MODE_SPECS, type CityPreset, type LineMode, type Station } from '../../../shared/types';
 import { formatCurrencyMillions } from '../../utils/geo';
+import { getModeLabel, type Language } from '../../utils/i18n';
 import { formatCompactNumber } from '../../utils/impact';
 import type { SimulatedRouteResult } from '../../utils/pathfinder';
 import type { SimulationSnapshot } from '../../utils/simulation';
@@ -9,6 +10,7 @@ import type { ParsedClock } from '../../utils/timeDemand';
 export type NetworkHubTab = 'overview' | 'modes' | 'environment' | 'route';
 
 interface NetworkHubModalProps {
+  lang?: Language;
   city: CityPreset;
   clock: ParsedClock;
   activeTab: NetworkHubTab;
@@ -50,6 +52,7 @@ interface NetworkHubModalProps {
 }
 
 export default function NetworkHubModal({
+  lang = 'pt',
   city,
   clock,
   activeTab,
@@ -72,14 +75,15 @@ export default function NetworkHubModal({
   simulatedRoute,
   onClose,
 }: NetworkHubModalProps) {
+  const isEn = lang === 'en';
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div>
             <h2>
-              <BarChart3 size={16} className="inline-icon" /> Rede &amp; Métricas —{' '}
-              {city.name}, {city.state}
+              <BarChart3 size={16} className="inline-icon" />{' '}
+              {isEn ? 'Network & Metrics' : 'Rede & Métricas'} — {city.name}, {city.state}
             </h2>
             <span className="muted">
               {clock.formattedDate} • {clock.dayFull}, {clock.formattedTime} (
@@ -96,79 +100,108 @@ export default function NetworkHubModal({
             className={`dossier-tab ${activeTab === 'overview' ? 'active' : ''}`}
             onClick={() => onTabChange('overview')}
           >
-            Visão Geral
+            {isEn ? 'Overview' : 'Visão Geral'}
           </button>
           <button
             className={`dossier-tab ${activeTab === 'modes' ? 'active' : ''}`}
             onClick={() => onTabChange('modes')}
           >
-            Por Modal
+            {isEn ? 'By Mode' : 'Por Modal'}
           </button>
           <button
             className={`dossier-tab ${activeTab === 'environment' ? 'active' : ''}`}
             onClick={() => onTabChange('environment')}
           >
-            Impacto Ambiental
+            {isEn ? 'Environmental Impact' : 'Impacto Ambiental'}
           </button>
           <button
             className={`dossier-tab ${activeTab === 'route' ? 'active' : ''}`}
             onClick={() => onTabChange('route')}
           >
-            <Navigation size={12} className="inline-icon" /> Simular Trajeto A → B
+            <Navigation size={12} className="inline-icon" />{' '}
+            {isEn ? 'Simulate A → B Trip' : 'Simular Trajeto A → B'}
           </button>
         </div>
 
         {activeTab === 'overview' && (
           <div className="metrics-kpi-grid">
             <div className="dossier-stat-box">
-              <span className="stat-label">Estações / Pontos</span>
+              <span className="stat-label">
+                {isEn ? 'Stations / Stops' : 'Estações / Pontos'}
+              </span>
               <strong>{stations.length}</strong>
               <span className="muted">
-                {stationsBreakdown.byKind.bus_stop} pts • {stationsBreakdown.byKind.standard}{' '}
-                est. • {stationsBreakdown.byKind.terminal} term.
+                {stationsBreakdown.byKind.bus_stop} {isEn ? 'stops' : 'pts'} •{' '}
+                {stationsBreakdown.byKind.standard} {isEn ? 'stn' : 'est.'} •{' '}
+                {stationsBreakdown.byKind.terminal} {isEn ? 'hubs' : 'term.'}
               </span>
             </div>
             <div className="dossier-stat-box">
-              <span className="stat-label">Extensão Total</span>
+              <span className="stat-label">{isEn ? 'Total Length' : 'Extensão Total'}</span>
               <strong>{totalKm.toFixed(1)} km</strong>
-              <span className="muted">{linesCount} linha(s) cadastrada(s)</span>
+              <span className="muted">
+                {linesCount} {isEn ? 'registered line(s)' : 'linha(s) cadastrada(s)'}
+              </span>
             </div>
             <div className="dossier-stat-box">
-              <span className="stat-label">Frota Ativa</span>
-              <strong>{totalFleetCount} veículos</strong>
-              <span className="muted">Em operação neste horário</span>
+              <span className="stat-label">{isEn ? 'Active Fleet' : 'Frota Ativa'}</span>
+              <strong>
+                {totalFleetCount} {isEn ? 'vehicles' : 'veículos'}
+              </strong>
+              <span className="muted">
+                {isEn ? 'Operating in this time slot' : 'Em operação neste horário'}
+              </span>
             </div>
             <div className="dossier-stat-box">
-              <span className="stat-label">Passageiros (Agora / Dia)</span>
+              <span className="stat-label">
+                {isEn ? 'Passengers (Now / Day)' : 'Passageiros (Agora / Dia)'}
+              </span>
               <strong>
                 {formatCompactNumber(liveStats?.networkMetrics.totalActiveRiders ?? 0)} /{' '}
                 {formatCompactNumber(liveStats?.networkMetrics.totalDailyRiders ?? 0)}
               </strong>
-              <span className="muted">Demanda no horário atual</span>
-            </div>
-            <div className="dossier-stat-box">
-              <span className="stat-label">Velocidade Média</span>
-              <strong>{liveStats?.networkMetrics.avgSpeedKmh ?? 0} km/h</strong>
               <span className="muted">
-                Intervalo médio: {liveStats?.networkMetrics.avgHeadwayMinutes ?? 0} min
+                {isEn ? 'Demand in current time slot' : 'Demanda no horário atual'}
               </span>
             </div>
             <div className="dossier-stat-box">
-              <span className="stat-label">Ocupação Média</span>
+              <span className="stat-label">
+                {isEn ? 'Average Speed' : 'Velocidade Média'}
+              </span>
+              <strong>{liveStats?.networkMetrics.avgSpeedKmh ?? 0} km/h</strong>
+              <span className="muted">
+                {isEn ? 'Avg headway:' : 'Intervalo médio:'}{' '}
+                {liveStats?.networkMetrics.avgHeadwayMinutes ?? 0} min
+              </span>
+            </div>
+            <div className="dossier-stat-box">
+              <span className="stat-label">
+                {isEn ? 'Average Load' : 'Ocupação Média'}
+              </span>
               <strong>{liveStats?.networkMetrics.avgOccupancyPct ?? 0}%</strong>
-              <span className="muted">Capacidade utilizada da frota</span>
+              <span className="muted">
+                {isEn ? 'Fleet capacity utilization' : 'Capacidade utilizada da frota'}
+              </span>
             </div>
             <div className="dossier-stat-box">
-              <span className="stat-label">Cobertura Populacional</span>
+              <span className="stat-label">
+                {isEn ? 'Population Coverage' : 'Cobertura Populacional'}
+              </span>
               <strong>{populationCoveragePct}%</strong>
-              <span className="muted">Da população de {city.name}</span>
+              <span className="muted">
+                {isEn ? `Of ${city.name}'s population` : `Da população de ${city.name}`}
+              </span>
             </div>
             <div className="dossier-stat-box">
-              <span className="stat-label">Integração Multimodal</span>
+              <span className="stat-label">
+                {isEn ? 'Multimodal Integration' : 'Integração Multimodal'}
+              </span>
               <strong>
                 {liveStats?.networkMetrics.multimodalIntegrationPct ?? 0}%
               </strong>
-              <span className="muted">Pontos integrados / terminais</span>
+              <span className="muted">
+                {isEn ? 'Integrated stops / hubs' : 'Pontos integrados / terminais'}
+              </span>
             </div>
           </div>
         )}
@@ -178,14 +211,14 @@ export default function NetworkHubModal({
             <table className="metrics-table">
               <thead>
                 <tr>
-                  <th>Modal</th>
-                  <th>Pontos</th>
-                  <th>Extensão</th>
-                  <th>Frota</th>
-                  <th>Pax / Dia</th>
-                  <th>Carros / Dia</th>
-                  <th>CO₂ / Ano</th>
-                  <th>Saldo / Ciclo</th>
+                  <th>{isEn ? 'Mode' : 'Modal'}</th>
+                  <th>{isEn ? 'Stops' : 'Pontos'}</th>
+                  <th>{isEn ? 'Length' : 'Extensão'}</th>
+                  <th>{isEn ? 'Fleet' : 'Frota'}</th>
+                  <th>{isEn ? 'Pax / Day' : 'Pax / Dia'}</th>
+                  <th>{isEn ? 'Cars / Day' : 'Carros / Dia'}</th>
+                  <th>{isEn ? 'CO₂ / Year' : 'CO₂ / Ano'}</th>
+                  <th>{isEn ? 'Net / Cycle' : 'Saldo / Ciclo'}</th>
                 </tr>
               </thead>
               <tbody>
@@ -197,7 +230,7 @@ export default function NetworkHubModal({
                   return (
                     <tr key={m}>
                       <td>
-                        <strong>{LINE_MODE_SPECS[m].shortLabel}</strong>
+                        <strong>{getModeLabel(lang, m, 'short')}</strong>
                       </td>
                       <td>{stationsBreakdown.byMode[m]}</td>
                       <td>{kmByMode[m].toFixed(1)} km</td>
@@ -220,48 +253,81 @@ export default function NetworkHubModal({
         {activeTab === 'environment' && (
           <div className="metrics-kpi-grid">
             <div className="dossier-stat-box">
-              <span className="stat-label">Carros Fora das Ruas</span>
+              <span className="stat-label">
+                {isEn ? 'Cars Off Streets' : 'Carros Fora das Ruas'}
+              </span>
               <strong className="accent">
-                -{formatCompactNumber(networkImpact.carsRemoved)}/dia
+                -{formatCompactNumber(networkImpact.carsRemoved)}/{isEn ? 'day' : 'dia'}
               </strong>
-              <span className="muted">Veículos individuais substituídos</span>
+              <span className="muted">
+                {isEn ? 'Private cars replaced' : 'Veículos individuais substituídos'}
+              </span>
             </div>
             <div className="dossier-stat-box">
-              <span className="stat-label">CO₂ Evitado / Ano</span>
+              <span className="stat-label">
+                {isEn ? 'CO₂ Avoided / Year' : 'CO₂ Evitado / Ano'}
+              </span>
               <strong className="accent">
-                -{formatCompactNumber(networkImpact.annualCo2Saved)} t/ano
+                -{formatCompactNumber(networkImpact.annualCo2Saved)} t/
+                {isEn ? 'yr' : 'ano'}
               </strong>
-              <span className="muted">Redução líquida anual de emissões</span>
+              <span className="muted">
+                {isEn
+                  ? 'Annual net emissions reduction'
+                  : 'Redução líquida anual de emissões'}
+              </span>
             </div>
             <div className="dossier-stat-box">
-              <span className="stat-label">Custo CO₂ (Obras)</span>
+              <span className="stat-label">
+                {isEn ? 'CO₂ Cost (Construction)' : 'Custo CO₂ (Obras)'}
+              </span>
               <strong className="amber">
                 +{formatCompactNumber(networkImpact.constructionCo2)} t
               </strong>
-              <span className="muted">Emissão incorporada na construção</span>
+              <span className="muted">
+                {isEn
+                  ? 'Embodied construction emissions'
+                  : 'Emissão incorporada na construção'}
+              </span>
             </div>
             <div className="dossier-stat-box">
-              <span className="stat-label">Payback Ambiental</span>
+              <span className="stat-label">
+                {isEn ? 'Environmental Payback' : 'Payback Ambiental'}
+              </span>
               <strong>
                 {networkImpact.annualCo2Saved > 0
-                  ? `${Math.max(1, Math.round((networkImpact.constructionCo2 / networkImpact.annualCo2Saved) * 12))} meses`
+                  ? `${Math.max(1, Math.round((networkImpact.constructionCo2 / networkImpact.annualCo2Saved) * 12))} ${isEn ? 'months' : 'meses'}`
                   : '—'}
               </strong>
-              <span className="muted">Tempo até compensar as obras</span>
+              <span className="muted">
+                {isEn
+                  ? 'Time to offset construction carbon'
+                  : 'Tempo até compensar as obras'}
+              </span>
             </div>
             <div className="dossier-stat-box">
-              <span className="stat-label">Combustível Economizado</span>
+              <span className="stat-label">
+                {isEn ? 'Fuel Saved' : 'Combustível Economizado'}
+              </span>
               <strong className="accent">
-                {formatCompactNumber(Math.round(networkImpact.carsRemoved * 3.8))} L/dia
+                {formatCompactNumber(Math.round(networkImpact.carsRemoved * 3.8))} L/
+                {isEn ? 'day' : 'dia'}
               </strong>
-              <span className="muted">Estimativa (~3,8 L/carro/dia)</span>
+              <span className="muted">
+                {isEn ? 'Estimate (~3.8 L/car/day)' : 'Estimativa (~3,8 L/carro/dia)'}
+              </span>
             </div>
             <div className="dossier-stat-box">
-              <span className="stat-label">Árvores Equivalentes</span>
+              <span className="stat-label">
+                {isEn ? 'Equivalent Trees' : 'Árvores Equivalentes'}
+              </span>
               <strong className="accent">
-                {formatCompactNumber(networkImpact.annualCo2Saved * 45)} árvores
+                {formatCompactNumber(networkImpact.annualCo2Saved * 45)}{' '}
+                {isEn ? 'trees' : 'árvores'}
               </strong>
-              <span className="muted">Capacidade anual de absorção</span>
+              <span className="muted">
+                {isEn ? 'Annual carbon absorption' : 'Capacidade anual de absorção'}
+              </span>
             </div>
           </div>
         )}
@@ -270,19 +336,21 @@ export default function NetworkHubModal({
           <div className="modal-form">
             {stations.length < 2 ? (
               <p className="muted">
-                Crie e conecte pelo menos 2 estações para simular um trajeto.
+                {isEn
+                  ? 'Create and connect at least 2 stations to simulate a route.'
+                  : 'Crie e conecte pelo menos 2 estações para simular um trajeto.'}
               </p>
             ) : (
               <>
                 <div className="form-row">
                   <label className="form-label flex-1">
-                    Origem (A)
+                    {isEn ? 'Origin (A)' : 'Origem (A)'}
                     <select
                       className="text-input"
                       value={routeOriginId}
                       onChange={(e) => onRouteOriginChange(e.target.value)}
                     >
-                      <option value="">Selecione...</option>
+                      <option value="">{isEn ? 'Select...' : 'Selecione...'}</option>
                       {stations.map((s) => (
                         <option key={s.id} value={s.id}>
                           {s.name}
@@ -291,13 +359,13 @@ export default function NetworkHubModal({
                     </select>
                   </label>
                   <label className="form-label flex-1">
-                    Destino (B)
+                    {isEn ? 'Destination (B)' : 'Destino (B)'}
                     <select
                       className="text-input"
                       value={routeDestId}
                       onChange={(e) => onRouteDestChange(e.target.value)}
                     >
-                      <option value="">Selecione...</option>
+                      <option value="">{isEn ? 'Select...' : 'Selecione...'}</option>
                       {stations.map((s) => (
                         <option key={s.id} value={s.id}>
                           {s.name}
@@ -311,33 +379,43 @@ export default function NetworkHubModal({
                   <div className="route-result-box">
                     {!simulatedRoute.reachable ? (
                       <p className="muted">
-                        Não há conexão na rede entre esses dois pontos (lembre-se que
-                        linhas de ônibus comuns são sentido único).
+                        {isEn
+                          ? 'No network path between these two stops (remember standard bus lines are one-way).'
+                          : 'Não há conexão na rede entre esses dois pontos (lembre-se que linhas de ônibus comuns são sentido único).'}
                       </p>
                     ) : (
                       <>
                         <div className="route-kpis">
                           <div>
-                            <span className="stat-label">Tempo na Rede</span>
+                            <span className="stat-label">
+                              {isEn ? 'Transit Time' : 'Tempo na Rede'}
+                            </span>
                             <strong className="accent">
                               {simulatedRoute.totalMinutes} min
                             </strong>
                             <span className="muted">
-                              vs {simulatedRoute.carMinutes} min de carro
+                              {isEn
+                                ? `vs ${simulatedRoute.carMinutes} min by car`
+                                : `vs ${simulatedRoute.carMinutes} min de carro`}
                             </span>
                           </div>
                           <div>
-                            <span className="stat-label">Tarifa Integrada</span>
+                            <span className="stat-label">
+                              {isEn ? 'Integrated Fare' : 'Tarifa Integrada'}
+                            </span>
                             <strong>
                               R${' '}
                               {simulatedRoute.totalFareBrl.toFixed(2).replace('.', ',')}
                             </strong>
                             <span className="muted">
-                              {simulatedRoute.transfersCount} baldeação(ões)
+                              {simulatedRoute.transfersCount}{' '}
+                              {isEn ? 'transfer(s)' : 'baldeação(ões)'}
                             </span>
                           </div>
                           <div>
-                            <span className="stat-label">Distância</span>
+                            <span className="stat-label">
+                              {isEn ? 'Distance' : 'Distância'}
+                            </span>
                             <strong>{simulatedRoute.totalDistanceKm} km</strong>
                           </div>
                         </div>
@@ -355,8 +433,8 @@ export default function NetworkHubModal({
                                   {leg.fromStation.name} → {leg.toStation.name}
                                 </strong>
                                 <span className="muted">
-                                  {LINE_MODE_SPECS[leg.mode].shortLabel} •{' '}
-                                  {leg.stopsCount} parada(s) • ~
+                                  {getModeLabel(lang, leg.mode, 'short')} •{' '}
+                                  {leg.stopsCount} {isEn ? 'stop(s)' : 'parada(s)'} • ~
                                   {Math.round(leg.travelMinutes)} min
                                 </span>
                               </div>
