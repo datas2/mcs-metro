@@ -14,7 +14,12 @@ import {
   type TrackElevation,
   type TransitLine,
 } from '../../shared/types';
-import { calculateSegmentCostMillions, haversineDistanceKm } from '../utils/geo';
+import {
+  buildOctilinearWaypoints,
+  buildSmoothSegmentPoints,
+  calculateSegmentCostMillions,
+  polylineDistanceKm,
+} from '../utils/geo';
 import type { CityEvent } from '../utils/eventsAndGoals';
 import {
   getElevationLabel,
@@ -68,6 +73,7 @@ interface MetroMapProps {
   activeEvent?: CityEvent | null;
   highlightedRouteStationIds?: string[];
   pendingWaypoints?: Array<[number, number]>;
+  defaultOctilinear?: boolean;
   selectedSegment?: { lineId: string; segmentId: string } | null;
   mapLayers?: MapVisualLayers;
   onMapClickAddStation: (lat: number, lng: number) => void;
@@ -112,6 +118,7 @@ export function MetroMap({
   activeEvent = null,
   highlightedRouteStationIds = [],
   pendingWaypoints = [],
+  defaultOctilinear = true,
   selectedSegment = null,
   mapLayers = {
     showDemandHeatmap: false,
@@ -453,6 +460,7 @@ export function MetroMap({
       perpLng: number;
     };
     const segmentBindingsByStation = new Map<string, SegmentPolyBinding[]>();
+    const segmentBindingsBySegId = new Map<string, SegmentPolyBinding>();
 
     // Draw all line segments
     for (const line of lines) {
@@ -492,13 +500,14 @@ export function MetroMap({
           }
         }
 
-        const latlngs: L.LatLngExpression[] = [
-          [fromLat, fromLng],
-          ...(seg.waypoints ?? []).map(
-            ([wLat, wLng]) => [wLat + perpLat, wLng + perpLng] as [number, number]
-          ),
-          [toLat, toLng],
-        ];
+        const shiftedWps = (seg.waypoints ?? []).map(
+          ([wLat, wLng]) => [wLat + perpLat, wLng + perpLng] as [number, number]
+        );
+        const latlngs: L.LatLngExpression[] = buildSmoothSegmentPoints(
+          { lat: fromLat, lng: fromLng },
+          { lat: toLat, lng: toLng },
+          shiftedWps
+        ).map((p) => [p.lat, p.lng] as [number, number]);
 
         let interactiveLine: L.Polyline | null = null;
         const segPolys: L.Polyline[] = [];
@@ -652,6 +661,7 @@ export function MetroMap({
         const toBindings = segmentBindingsByStation.get(seg.toStationId) ?? [];
         toBindings.push(segBinding);
         segmentBindingsByStation.set(seg.toStationId, toBindings);
+        segmentBindingsBySegId.set(seg.id, segBinding);
 
         if (interactiveLine) {
           interactiveLine.on('click', (e: L.LeafletMouseEvent) => {
@@ -734,21 +744,21 @@ export function MetroMap({
             const fromSt = stationsById.get(b.fromId);
             const toSt = stationsById.get(b.toId);
             if (!fromSt || !toSt) continue;
-            const fromCoord: [number, number] =
+            const fromCoord =
               b.fromId === station.id
-                ? [pos.lat + b.perpLat, pos.lng + b.perpLng]
-                : [fromSt.lat + b.perpLat, fromSt.lng + b.perpLng];
-            const toCoord: [number, number] =
+                ? { lat: pos.lat + b.perpLat, lng: pos.lng + b.perpLng }
+                : { lat: fromSt.lat + b.perpLat, lng: fromSt.lng + b.perpLng };
+            const toCoord =
               b.toId === station.id
-                ? [pos.lat + b.perpLat, pos.lng + b.perpLng]
-                : [toSt.lat + b.perpLat, toSt.lng + b.perpLng];
-            const nextLatLngs: L.LatLngExpression[] = [
+                ? { lat: pos.lat + b.perpLat, lng: pos.lng + b.perpLng }
+                : { lat: toSt.lat + b.perpLat, lng: toSt.lng + b.perpLng };
+            const nextLatLngs: L.LatLngExpression[] = buildSmoothSegmentPoints(
               fromCoord,
-              ...b.waypoints.map(
-                ([wLat, wLng]) => [wLat + b.perpLat, wLng + b.perpLng] as [number, number]
-              ),
               toCoord,
-            ];
+              b.waypoints.map(
+                ([wLat, wLng]) => [wLat + b.perpLat, wLng + b.perpLng] as [number, number]
+              )
+            ).map((p) => [p.lat, p.lng] as [number, number]);
             for (const poly of b.polys) {
               poly.setLatLngs(nextLatLngs);
             }
@@ -776,8 +786,15 @@ export function MetroMap({
       if (tool === 'connect' && connectOrigin && connectOrigin.id !== station.id) {
         marker.on('mouseover', () => {
           previewLayer.clearLayers();
-          const dist = haversineDistanceKm(connectOrigin, station);
           const mode = propsRef.current.activeLine?.mode ?? 'metro';
+          const hoverWps =
+            pendingWaypoints.length > 0
+              ? pendingWaypoints
+              : defaultOctilinear
+                ? buildOctilinearWaypoints(connectOrigin, station)
+                : [];
+          const previewPoints = buildSmoothSegmentPoints(connectOrigin, station, hoverWps);
+          const dist = Math.max(0.05, polylineDistanceKm(previewPoints));
           const costFactor = getSegmentPoiCostFactor(connectOrigin, station, activeElevation);
           const cost = calculateSegmentCostMillions(
             dist,
@@ -789,10 +806,7 @@ export function MetroMap({
           const elevLabelText = getElevationLabel(lang, activeElevation, 'full');
 
           const preview = L.polyline(
-            [
-              [connectOrigin.lat, connectOrigin.lng],
-              [station.lat, station.lng],
-            ],
+            previewPoints.map((p) => [p.lat, p.lng] as [number, number]),
             {
               color: propsRef.current.activeLine?.color ?? '#f59e0b',
               weight: 4,
@@ -876,13 +890,38 @@ export function MetroMap({
           ...wps,
           [toSt.lat, toSt.lng],
         ];
+        const selBinding = segmentBindingsBySegId.get(selSeg.id);
 
-        const highlightLine = L.polyline(fullPts, {
-          color: '#38bdf8',
-          weight: 10,
-          opacity: 0.4,
-          lineCap: 'round',
-        }).addTo(previewLayer);
+        const highlightLine = L.polyline(
+          buildSmoothSegmentPoints(fromSt, toSt, wps).map(
+            (p) => [p.lat, p.lng] as [number, number]
+          ),
+          {
+            color: '#38bdf8',
+            weight: 10,
+            opacity: 0.4,
+            lineCap: 'round',
+          }
+        ).addTo(previewLayer);
+
+        const updateLiveSegmentGeometry = (liveWps: Array<[number, number]>) => {
+          const smoothHighlight = buildSmoothSegmentPoints(fromSt, toSt, liveWps).map(
+            (p) => [p.lat, p.lng] as [number, number]
+          );
+          highlightLine.setLatLngs(smoothHighlight);
+          if (selBinding) {
+            const pLat = selBinding.perpLat;
+            const pLng = selBinding.perpLng;
+            const smoothTrack = buildSmoothSegmentPoints(
+              { lat: fromSt.lat + pLat, lng: fromSt.lng + pLng },
+              { lat: toSt.lat + pLat, lng: toSt.lng + pLng },
+              liveWps.map(([wLat, wLng]) => [wLat + pLat, wLng + pLng] as [number, number])
+            ).map((p) => [p.lat, p.lng] as [number, number]);
+            for (const poly of selBinding.polys) {
+              poly.setLatLngs(smoothTrack);
+            }
+          }
+        };
 
         // Draggable handles on existing waypoints (dblclick or right-click removes)
         wps.forEach((wp, idx) => {
@@ -900,8 +939,8 @@ export function MetroMap({
 
           m.bindTooltip(
             lang === 'en'
-              ? 'Drag to move • Double-click / right-click removes'
-              : 'Arraste para mover • Duplo clique / direito remove',
+              ? 'Drag closer to either station to adjust curve • Double-click removes'
+              : 'Arraste para aproximar/afastar das estações • Duplo clique remove',
             {
               direction: 'top',
               offset: [0, -8],
@@ -910,12 +949,10 @@ export function MetroMap({
 
           m.on('drag', () => {
             const pos = m.getLatLng();
-            const livePts: Array<[number, number]> = [
-              [fromSt.lat, fromSt.lng],
-              ...wps.map((p, i) => (i === idx ? ([pos.lat, pos.lng] as [number, number]) : p)),
-              [toSt.lat, toSt.lng],
-            ];
-            highlightLine.setLatLngs(livePts);
+            const liveWps = wps.map((p, i) =>
+              i === idx ? ([pos.lat, pos.lng] as [number, number]) : p
+            );
+            updateLiveSegmentGeometry(liveWps);
           });
 
           m.on('dragend', () => {
@@ -934,7 +971,7 @@ export function MetroMap({
           m.on('contextmenu', removeWp);
         });
 
-        // "+" midpoint handles to insert new curve points
+        // "+" midpoint handles (click or drag out directly to pull a new curve)
         for (let i = 0; i < fullPts.length - 1; i++) {
           const midLat = (fullPts[i][0] + fullPts[i + 1][0]) / 2;
           const midLng = (fullPts[i][1] + fullPts[i + 1][1]) / 2;
@@ -946,17 +983,30 @@ export function MetroMap({
           });
           const addMarker = L.marker([midLat, midLng], {
             icon: addIcon,
+            draggable: true,
             zIndexOffset: 920,
           }).addTo(previewLayer);
           addMarker.bindTooltip(
             lang === 'en'
-              ? 'Click to add curve waypoint'
-              : 'Clique para adicionar ponto de curva',
+              ? 'Click or drag to bend the track'
+              : 'Clique ou arraste para curvar o trecho',
             {
               direction: 'top',
               offset: [0, -8],
             }
           );
+          addMarker.on('drag', () => {
+            const pos = addMarker.getLatLng();
+            const liveWps = [...wps];
+            liveWps.splice(i, 0, [pos.lat, pos.lng]);
+            updateLiveSegmentGeometry(liveWps);
+          });
+          addMarker.on('dragend', () => {
+            const pos = addMarker.getLatLng();
+            const nextWps = [...wps];
+            nextWps.splice(i, 0, [pos.lat, pos.lng]);
+            propsRef.current.onUpdateSegmentWaypoints?.(selLine.id, selSeg.id, nextWps);
+          });
           addMarker.on('click', (ev: L.LeafletMouseEvent) => {
             L.DomEvent.stopPropagation(ev);
             const nextWps = [...wps];
@@ -976,6 +1026,7 @@ export function MetroMap({
     activeElevation,
     highlightedRouteStationIds,
     pendingWaypoints,
+    defaultOctilinear,
     showStationLabels,
     lang,
   ]);

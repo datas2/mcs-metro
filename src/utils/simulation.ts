@@ -14,7 +14,7 @@ import {
   type TrackElevation,
   type TransitLine,
 } from '../../shared/types';
-import { buildSegmentPoints, interpolatePolyline } from './geo';
+import { buildSmoothSegmentPoints, hasLineGap, interpolatePolyline } from './geo';
 import type { CityEvent } from './eventsAndGoals';
 import { estimateStationImpact } from './impact';
 import {
@@ -58,6 +58,7 @@ export interface LineLiveStats {
   multimodalBonusPct: number;
   portOrAirportTag: 'airport' | 'port' | null;
   isOperating: boolean;
+  hasGap?: boolean;
   effectiveTrainsPerDirection: number;
   isExpress: boolean;
   revenuePerCycleMillions: number;
@@ -236,7 +237,8 @@ export function computeSimulationSnapshot(
     : 0.84;
 
   for (const line of lines) {
-    if (line.segments.length === 0 || line.stationIds.length < 2) {
+    const lineHasGap = hasLineGap(line.segments);
+    if (line.segments.length === 0 || line.stationIds.length < 2 || lineHasGap) {
       lineStats[line.id] = {
         lineId: line.id,
         dailyRiders: 0,
@@ -247,6 +249,7 @@ export function computeSimulationSnapshot(
         multimodalBonusPct: 0,
         portOrAirportTag: null,
         isOperating: false,
+        hasGap: lineHasGap,
         effectiveTrainsPerDirection: line.trainsPerDirection,
         isExpress: Boolean(line.isExpress),
         revenuePerCycleMillions: 0,
@@ -628,7 +631,7 @@ export function computeSimulationSnapshot(
 
       const isDwelling = t > chosenHop.travelTimeSec;
       const progress = isDwelling ? 1 : t / chosenHop.travelTimeSec;
-      const segPoints = buildSegmentPoints(
+      const segPoints = buildSmoothSegmentPoints(
         chosenHop.from,
         chosenHop.to,
         chosenHop.waypoints

@@ -77,9 +77,13 @@ import {
 } from '../shared/types';
 import { MetroMap, type BaseMapStyle, type MapTool } from './components/MetroMap';
 import {
+  buildOctilinearWaypoints,
   buildSegmentPoints,
+  buildSmoothSegmentPoints,
   calculateSegmentCostMillions,
+  findLineGapIndex,
   formatCurrencyMillions,
+  hasLineGap,
   haversineDistanceKm,
   polylineDistanceKm,
   projectPointOntoPolyline,
@@ -262,6 +266,9 @@ export default function App() {
     lineId: string;
     segmentId: string;
   } | null>(null);
+  const [routingShapeMode, setRoutingShapeMode] = useState<'octilinear' | 'straight'>(
+    'octilinear'
+  );
   const [simSpeed, setSimSpeed] = useState<number>(1);
 
   // Map tiles (OpenStreetMap Standard as default)
@@ -1490,65 +1497,82 @@ export default function App() {
         return;
       }
 
-      // Maintain ordered stationIds along the line
+      // Maintain ordered stationIds along the line (or splice an open gap!)
       let updatedStationIds = [...targetLine.stationIds];
       let segFrom = fromId;
       let segTo = toId;
       let prependSegment = false;
+      let spliceAtIndex: number | null = null;
 
-      if (isUnidirectionalLine) {
-        // Unidirectional lines: strictly A -> B -> C -> ... -> F -> A (if circular)
-        if (updatedStationIds.length === 0) {
-          updatedStationIds = [fromId, toId];
-        } else {
-          const firstId = updatedStationIds[0];
-          const lastId = updatedStationIds[updatedStationIds.length - 1];
-          const isAlreadyClosed =
-            updatedStationIds.length >= 3 && firstId === lastId;
-
-          if (isAlreadyClosed) {
-            showToast(
-              lang === 'en'
-                ? 'This circular line is already closed. Undo the last segment to edit.'
-                : 'Esta linha circular já está fechada. Desfaça o último trecho para editar.'
-            );
-            return;
-          }
-
-          if (fromId !== lastId) {
-            const lastSt = stations.find((s) => s.id === lastId);
-            showToast(
-              lang === 'en'
-                ? `Unidirectional line continues from ${lastSt?.name ?? 'last stop'}.`
-                : `Linha em sentido único segue a partir de ${lastSt?.name ?? 'última parada'}.`
-            );
-            setConnectFromStationId(lastId);
-            return;
-          }
-
-          // Strictly append: segFrom = lastId, segTo = toId (even if toId === firstId to close loop)
-          updatedStationIds.push(toId);
+      const gapIdx = findLineGapIndex(targetLine.segments);
+      if (gapIdx !== -1) {
+        const gapStartId = targetLine.segments[gapIdx].toStationId;
+        const gapEndId = targetLine.segments[gapIdx + 1].fromStationId;
+        const matchesForward = fromId === gapStartId && toId === gapEndId;
+        const matchesReverse =
+          !isUnidirectionalLine && fromId === gapEndId && toId === gapStartId;
+        if (matchesForward || matchesReverse) {
+          spliceAtIndex = gapIdx + 1;
+          segFrom = gapStartId;
+          segTo = gapEndId;
         }
-      } else {
-        if (updatedStationIds.length === 0) {
-          updatedStationIds = [fromId, toId];
-        } else {
-          const lastId = updatedStationIds[updatedStationIds.length - 1];
-          const firstId = updatedStationIds[0];
-          if (fromId === lastId) {
-            updatedStationIds.push(toId);
-          } else if (fromId === firstId) {
-            updatedStationIds.unshift(toId);
-            segFrom = toId;
-            segTo = fromId;
-            prependSegment = true;
-          } else if (toId === lastId) {
-            updatedStationIds.push(fromId);
-            segFrom = toId;
-            segTo = fromId;
+      }
+
+      if (spliceAtIndex === null) {
+        if (isUnidirectionalLine) {
+          // Unidirectional lines: strictly A -> B -> C -> ... -> F -> A (if circular)
+          if (updatedStationIds.length === 0) {
+            updatedStationIds = [fromId, toId];
           } else {
-            // Branch / extension from last station
+            const firstId = updatedStationIds[0];
+            const lastId = updatedStationIds[updatedStationIds.length - 1];
+            const isAlreadyClosed =
+              updatedStationIds.length >= 3 && firstId === lastId;
+
+            if (isAlreadyClosed) {
+              showToast(
+                lang === 'en'
+                  ? 'This circular line is already closed. Undo or delete a segment to edit.'
+                  : 'Esta linha circular já está fechada. Desfaça ou exclua um trecho para editar.'
+              );
+              return;
+            }
+
+            if (fromId !== lastId) {
+              const lastSt = stations.find((s) => s.id === lastId);
+              showToast(
+                lang === 'en'
+                  ? `Unidirectional line continues from ${lastSt?.name ?? 'last stop'}.`
+                  : `Linha em sentido único segue a partir de ${lastSt?.name ?? 'última parada'}.`
+              );
+              setConnectFromStationId(lastId);
+              return;
+            }
+
+            // Strictly append: segFrom = lastId, segTo = toId (even if toId === firstId to close loop)
             updatedStationIds.push(toId);
+          }
+        } else {
+          if (updatedStationIds.length === 0) {
+            updatedStationIds = [fromId, toId];
+          } else {
+            const lastId = updatedStationIds[updatedStationIds.length - 1];
+            const firstId = updatedStationIds[0];
+            if (fromId === lastId) {
+              updatedStationIds.push(toId);
+            } else if (fromId === firstId) {
+              updatedStationIds.unshift(toId);
+              segFrom = toId;
+              segTo = fromId;
+              prependSegment = true;
+            } else if (toId === lastId) {
+              updatedStationIds.push(fromId);
+              segFrom = toId;
+              segTo = fromId;
+            } else {
+              // Branch / extension from last station
+              updatedStationIds.push(toId);
+            }
           }
         }
       }
@@ -1565,12 +1589,17 @@ export default function App() {
         STREET_ROUTABLE_MODES.has(targetLine.mode)
       ) {
         segmentWaypoints = await fetchStreetRouteWaypoints(segFromStation, segToStation);
+        if (segmentWaypoints.length === 0 && routingShapeMode === 'octilinear') {
+          segmentWaypoints = buildOctilinearWaypoints(segFromStation, segToStation);
+        }
+      } else if (routingShapeMode === 'octilinear') {
+        segmentWaypoints = buildOctilinearWaypoints(segFromStation, segToStation);
       }
 
       const distanceKm = Math.max(
         0.05,
         polylineDistanceKm(
-          buildSegmentPoints(segFromStation, segToStation, segmentWaypoints)
+          buildSmoothSegmentPoints(segFromStation, segToStation, segmentWaypoints)
         )
       );
       const poiCostFactor = getSegmentPoiCostFactor(fromStation, toStation, elevation);
@@ -1584,7 +1613,9 @@ export default function App() {
 
       if (budgetMode === 'realistic' && budgetMillions < costMillions) {
         showToast(
-          `Orçamento insuficiente: trecho custa ${formatCurrencyMillions(costMillions)}.`
+          lang === 'en'
+            ? `Insufficient budget: segment costs ${formatCurrencyMillions(costMillions)}.`
+            : `Orçamento insuficiente: trecho custa ${formatCurrencyMillions(costMillions)}.`
         );
         return;
       }
@@ -1599,16 +1630,31 @@ export default function App() {
         waypoints: segmentWaypoints.length > 0 ? segmentWaypoints : undefined,
       };
 
-      pushUndoSnapshot(`Conexão em ${targetLine.code}`);
+      pushUndoSnapshot(
+        lang === 'en' ? `Connect on ${targetLine.code}` : `Conexão em ${targetLine.code}`
+      );
       setLines((prev) =>
         prev.map((l) => {
           if (l.id !== targetLine.id) return l;
-          const nextSegments = prependSegment
-            ? [newSegment, ...l.segments]
-            : [...l.segments, newSegment];
+          let nextSegments: LineSegment[];
+          if (spliceAtIndex !== null) {
+            nextSegments = [...l.segments];
+            nextSegments.splice(spliceAtIndex, 0, newSegment);
+          } else if (prependSegment) {
+            nextSegments = [newSegment, ...l.segments];
+          } else {
+            nextSegments = [...l.segments, newSegment];
+          }
+          const finalStationIds =
+            spliceAtIndex !== null && !hasLineGap(nextSegments)
+              ? [
+                  nextSegments[0].fromStationId,
+                  ...nextSegments.map((s) => s.toStationId),
+                ]
+              : updatedStationIds;
           return {
             ...l,
-            stationIds: updatedStationIds,
+            stationIds: finalStationIds,
             segments: nextSegments,
           };
         })
@@ -1636,26 +1682,42 @@ export default function App() {
         })
       );
       const closedLoopNow =
+        spliceAtIndex === null &&
         isUnidirectionalLine &&
         updatedStationIds.length >= 3 &&
         updatedStationIds[0] === updatedStationIds[updatedStationIds.length - 1];
-      setConnectFromStationId(closedLoopNow ? null : toId);
+      setConnectFromStationId(
+        spliceAtIndex !== null || closedLoopNow ? null : toId
+      );
       setPendingWaypoints([]);
       playConnectSound(soundEnabled);
       showToast(
-        closedLoopNow
-          ? `${targetLine.code}: Circuito circular fechado em ${toStation.name}!`
-          : `${targetLine.code}: ${fromStation.name} ${isUnidirectionalLine ? '→' : '⇄'} ${toStation.name} (${ELEVATION_SPECS[elevation].shortLabel}, ${distanceKm.toFixed(2)} km)`
+        spliceAtIndex !== null
+          ? lang === 'en'
+            ? `${targetLine.code}: gap reconnected (${ELEVATION_SPECS[elevation].shortLabel}, ${distanceKm.toFixed(2)} km)!`
+            : `${targetLine.code}: lacuna reconectada (${ELEVATION_SPECS[elevation].shortLabel}, ${distanceKm.toFixed(2)} km)!`
+          : closedLoopNow
+            ? lang === 'en'
+              ? `${targetLine.code}: Circular loop closed at ${toStation.name}!`
+              : `${targetLine.code}: Circuito circular fechado em ${toStation.name}!`
+            : `${targetLine.code}: ${fromStation.name} ${isUnidirectionalLine ? '→' : '⇄'} ${toStation.name} (${ELEVATION_SPECS[elevation].shortLabel}, ${distanceKm.toFixed(2)} km)`
       );
     },
     [
       stations,
       ensureLineExistsOrOpenModal,
       budgetMillions,
+      budgetMode,
       showToast,
       pendingWaypoints,
       followStreets,
+      routingShapeMode,
       soundEnabled,
+      lang,
+      currentCity,
+      catchmentRadiusMeters,
+      cities,
+      pushUndoSnapshot,
     ]
   );
 
@@ -1691,7 +1753,7 @@ export default function App() {
       pushUndoSnapshot(`Edição de traçado em ${targetLine.code}`);
       const nextDistKm = Math.max(
         0.03,
-        polylineDistanceKm(buildSegmentPoints(fromSt, toSt, nextWaypoints))
+        polylineDistanceKm(buildSmoothSegmentPoints(fromSt, toSt, nextWaypoints))
       );
 
       setLines((prev) =>
@@ -1741,6 +1803,173 @@ export default function App() {
     );
   };
 
+  const handleApplyOctilinearToSegment = (
+    lineId: string,
+    segmentId: string,
+    flipMode: 'default' | 'toggle' = 'default'
+  ) => {
+    const targetLine = lines.find((l) => l.id === lineId);
+    const targetSeg = targetLine?.segments.find((s) => s.id === segmentId);
+    if (!targetLine || !targetSeg) return;
+    const fromSt = stations.find((s) => s.id === targetSeg.fromStationId);
+    const toSt = stations.find((s) => s.id === targetSeg.toStationId);
+    if (!fromSt || !toSt) return;
+
+    const baseWps = buildOctilinearWaypoints(fromSt, toSt, false);
+    const flippedWps = buildOctilinearWaypoints(fromSt, toSt, true);
+    if (baseWps.length === 0) {
+      handleUpdateSegmentWaypoints(lineId, segmentId, []);
+      showToast(
+        lang === 'en'
+          ? 'Stations are already aligned on a 45°/90° axis.'
+          : 'Estações já estão alinhadas em eixo 45°/90°.'
+      );
+      return;
+    }
+
+    let useFlip = false;
+    if (flipMode === 'toggle') {
+      const curWps = targetSeg.waypoints ?? [];
+      if (curWps.length > 0) {
+        const curMid = curWps[Math.floor(curWps.length / 2)];
+        const baseMid = baseWps[Math.floor(baseWps.length / 2)];
+        const flipMid = flippedWps[Math.floor(flippedWps.length / 2)];
+        const dBase = Math.hypot(curMid[0] - baseMid[0], curMid[1] - baseMid[1]);
+        const dFlip = Math.hypot(curMid[0] - flipMid[0], curMid[1] - flipMid[1]);
+        useFlip = dBase <= dFlip;
+      } else {
+        useFlip = true;
+      }
+    }
+
+    handleUpdateSegmentWaypoints(lineId, segmentId, useFlip ? flippedWps : baseWps);
+    showToast(
+      lang === 'en'
+        ? 'Applied 45°/90° transit curve!'
+        : 'Curva 45°/90° aplicada ao trecho!'
+    );
+  };
+
+  const handleUpdateSegmentElevation = (
+    lineId: string,
+    segmentId: string,
+    nextElevation: TrackElevation
+  ) => {
+    const targetLine = lines.find((l) => l.id === lineId);
+    const targetSeg = targetLine?.segments.find((s) => s.id === segmentId);
+    if (!targetLine || !targetSeg || targetSeg.elevation === nextElevation) return;
+    if (!LINE_MODE_SPECS[targetLine.mode].allowedElevations.includes(nextElevation)) {
+      return;
+    }
+    const fromSt = stations.find((s) => s.id === targetSeg.fromStationId);
+    const toSt = stations.find((s) => s.id === targetSeg.toStationId);
+    if (!fromSt || !toSt) return;
+
+    const poiCostFactor = getSegmentPoiCostFactor(fromSt, toSt, nextElevation);
+    const nextCost = calculateSegmentCostMillions(
+      targetSeg.distanceKm,
+      nextElevation,
+      targetLine.mode,
+      poiCostFactor,
+      targetLine.intercityTier
+    );
+    const delta = Number((nextCost - targetSeg.costMillions).toFixed(2));
+    if (delta > 0 && budgetMode === 'realistic' && budgetMillions < delta) {
+      showToast(
+        lang === 'en'
+          ? `Insufficient budget for upgrade (+${formatCurrencyMillions(delta)}).`
+          : `Orçamento insuficiente para alterar nível (+${formatCurrencyMillions(delta)}).`
+      );
+      return;
+    }
+
+    pushUndoSnapshot(
+      lang === 'en'
+        ? `Change track level on ${targetLine.code}`
+        : `Alterar nível da via em ${targetLine.code}`
+    );
+    setLines((prev) =>
+      prev.map((l) =>
+        l.id === lineId
+          ? {
+              ...l,
+              segments: l.segments.map((s) =>
+                s.id === segmentId
+                  ? { ...s, elevation: nextElevation, costMillions: nextCost }
+                  : s
+              ),
+            }
+          : l
+      )
+    );
+    setBudgetMillions((prev) =>
+      Number((delta >= 0 ? prev - delta : prev + Math.abs(delta) * 0.8).toFixed(1))
+    );
+    showToast(
+      lang === 'en'
+        ? `Track level changed to ${getElevationLabel(lang, nextElevation, 'full')}.`
+        : `Nível alterado para ${getElevationLabel(lang, nextElevation, 'full')}.`
+    );
+  };
+
+  const handleDeleteSegment = (lineId: string, segmentId: string) => {
+    const targetLine = lines.find((l) => l.id === lineId);
+    if (!targetLine) return;
+    const segIdx = targetLine.segments.findIndex((s) => s.id === segmentId);
+    if (segIdx === -1) return;
+    const removed = targetLine.segments[segIdx];
+    const fromSt = stations.find((s) => s.id === removed.fromStationId);
+    const toSt = stations.find((s) => s.id === removed.toStationId);
+
+    pushUndoSnapshot(
+      lang === 'en'
+        ? `Delete segment on ${targetLine.code}`
+        : `Excluir trecho em ${targetLine.code}`
+    );
+
+    const remainingSegs = targetLine.segments.filter((s) => s.id !== segmentId);
+    const openedGap = hasLineGap(remainingSegs);
+
+    const nextStationIds =
+      remainingSegs.length === 0
+        ? []
+        : !openedGap
+          ? [
+              remainingSegs[0].fromStationId,
+              ...remainingSegs.map((s) => s.toStationId),
+            ]
+          : targetLine.stationIds;
+
+    setLines((prev) =>
+      prev.map((l) =>
+        l.id === lineId
+          ? { ...l, segments: remainingSegs, stationIds: nextStationIds }
+          : l
+      )
+    );
+    setBudgetMillions((prev) =>
+      Number((prev + removed.costMillions * 0.8).toFixed(1))
+    );
+    setSelectedSegment((cur) =>
+      cur?.lineId === lineId && cur.segmentId === segmentId ? null : cur
+    );
+    playUndoSound(soundEnabled);
+
+    if (openedGap) {
+      showToast(
+        lang === 'en'
+          ? `Segment removed (80% refund). Reconnect ${fromSt?.name ?? 'A'} → ${toSt?.name ?? 'B'} in Connect (2) to resume service.`
+          : `Trecho excluído (reembolso 80%). Reconecte ${fromSt?.name ?? 'A'} → ${toSt?.name ?? 'B'} em Ligar (2) para retomar.`
+      );
+    } else {
+      showToast(
+        lang === 'en'
+          ? 'Segment deleted (80% refund).'
+          : 'Trecho excluído (reembolso de 80%).'
+      );
+    }
+  };
+
   const handleMoveStation = useCallback(
     (stationId: string, lat: number, lng: number) => {
       const target = stations.find((s) => s.id === stationId);
@@ -1787,7 +2016,7 @@ export default function App() {
                 ...seg,
                 distanceKm: Math.max(
                   0.03,
-                  polylineDistanceKm(buildSegmentPoints(fromSt, toSt, seg.waypoints))
+                  polylineDistanceKm(buildSmoothSegmentPoints(fromSt, toSt, seg.waypoints))
                 ),
               };
             }),
@@ -2731,6 +2960,7 @@ export default function App() {
         activeEvent={activeEvent}
         mapLayers={mapLayers}
         pendingWaypoints={pendingWaypoints}
+        defaultOctilinear={routingShapeMode === 'octilinear'}
         selectedSegment={selectedSegment}
         highlightedRouteStationIds={
           simulatedRoute?.reachable ? simulatedRoute.stationPathIds : []
@@ -3463,6 +3693,22 @@ export default function App() {
                   ? 'Track Level & Routing'
                   : 'Como Conectar (Nível da Via)'}
               </div>
+              <div className="mode-toggle" style={{ marginBottom: 8 }}>
+                <button
+                  type="button"
+                  className={`mode-btn ${routingShapeMode === 'octilinear' ? 'active' : ''}`}
+                  onClick={() => setRoutingShapeMode('octilinear')}
+                >
+                  {lang === 'en' ? '45°/90° Curves' : 'Curvas 45°/90°'}
+                </button>
+                <button
+                  type="button"
+                  className={`mode-btn ${routingShapeMode === 'straight' ? 'active' : ''}`}
+                  onClick={() => setRoutingShapeMode('straight')}
+                >
+                  {lang === 'en' ? 'Straight Line' : 'Linha Reta'}
+                </button>
+              </div>
               <label className="toggle-inline" style={{ marginBottom: 8 }}>
                 <input
                   type="checkbox"
@@ -3575,6 +3821,24 @@ export default function App() {
                 <div className="edit-actions">
                   <button
                     className="btn btn-xs btn-ghost"
+                    onClick={() =>
+                      handleApplyOctilinearToSegment(selLine.id, selSeg.id, 'default')
+                    }
+                  >
+                    {lang === 'en' ? '45°/90° Curve' : 'Curva 45°/90°'}
+                  </button>
+                  <button
+                    className="btn btn-xs btn-ghost"
+                    onClick={() =>
+                      handleApplyOctilinearToSegment(selLine.id, selSeg.id, 'toggle')
+                    }
+                  >
+                    {lang === 'en' ? 'Flip Elbow' : 'Inverter Dobra'}
+                  </button>
+                </div>
+                <div className="edit-actions">
+                  <button
+                    className="btn btn-xs btn-ghost"
                     onClick={() => handleUpdateSegmentWaypoints(selLine.id, selSeg.id, [])}
                   >
                     {lang === 'en' ? 'Straighten' : 'Deixar Reto'}
@@ -3586,12 +3850,39 @@ export default function App() {
                     {lang === 'en' ? 'Re-route OSM' : 'Re-rotear OSM'}
                   </button>
                 </div>
-                <button
-                  className="btn btn-xs btn-ghost"
-                  onClick={() => setSelectedSegment(null)}
-                >
-                  {lang === 'en' ? 'Done' : 'Concluir'}
-                </button>
+                <div style={{ marginTop: 4 }}>
+                  <span className="muted" style={{ fontSize: 11, display: 'block', marginBottom: 4 }}>
+                    {lang === 'en' ? 'Track Level:' : 'Nível da Via:'}
+                  </span>
+                  <div className="edit-actions" style={{ flexWrap: 'wrap' }}>
+                    {LINE_MODE_SPECS[selLine.mode].allowedElevations.map((elevOpt) => (
+                      <button
+                        key={elevOpt}
+                        className={`btn btn-xs ${selSeg.elevation === elevOpt ? 'btn-primary' : 'btn-ghost'}`}
+                        onClick={() =>
+                          handleUpdateSegmentElevation(selLine.id, selSeg.id, elevOpt)
+                        }
+                      >
+                        {getElevationLabel(lang, elevOpt, 'short')}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="edit-actions" style={{ marginTop: 4 }}>
+                  <button
+                    className="btn btn-xs btn-danger"
+                    onClick={() => handleDeleteSegment(selLine.id, selSeg.id)}
+                  >
+                    <Trash2 size={12} />{' '}
+                    {lang === 'en' ? 'Delete Segment' : 'Excluir Trecho'}
+                  </button>
+                  <button
+                    className="btn btn-xs btn-ghost"
+                    onClick={() => setSelectedSegment(null)}
+                  >
+                    {lang === 'en' ? 'Done' : 'Concluir'}
+                  </button>
+                </div>
               </div>
             </div>
           );
@@ -3875,7 +4166,13 @@ export default function App() {
                         return (
                           <div className="line-telemetry">
                             <div className="telemetry-row">
-                              {!lStat.isOperating ? (
+                              {lStat.hasGap ? (
+                                <span className="occ-tag critical">
+                                  {lang === 'en'
+                                    ? 'Open gap — reconnect in Connect (2)'
+                                    : 'Trecho aberto — reconecte em Ligar (2)'}
+                                </span>
+                              ) : !lStat.isOperating ? (
                                 <span className="occ-tag high">
                                   {lang === 'en' ? 'Out of service' : 'Fora de operação'} (
                                   {operatingSchedules[line.mode].startHour}h–

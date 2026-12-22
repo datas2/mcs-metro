@@ -84,6 +84,58 @@ export function buildSegmentPoints(
   return [from, ...waypoints.map(([lat, lng]) => ({ lat, lng })), to];
 }
 
+/**
+ * Smooths sharp interior corners (for manual or octilinear curves with 1..8 waypoints)
+ * using isotropic quadratic Bézier fillets. Dense OSM routes (>8 waypoints) pass through verbatim.
+ */
+export function buildSmoothSegmentPoints(
+  from: { lat: number; lng: number },
+  to: { lat: number; lng: number },
+  waypoints?: Array<[number, number]>
+): Array<{ lat: number; lng: number }> {
+  const raw = buildSegmentPoints(from, to, waypoints);
+  if (raw.length < 3 || raw.length > 10) return raw;
+
+  const cosLat = Math.cos(toRad((from.lat + to.lat) / 2)) || 1;
+  const out: Array<{ lat: number; lng: number }> = [raw[0]];
+
+  for (let i = 1; i < raw.length - 1; i++) {
+    const prev = raw[i - 1];
+    const curr = raw[i];
+    const next = raw[i + 1];
+
+    const v1x = (prev.lng - curr.lng) * cosLat;
+    const v1y = prev.lat - curr.lat;
+    const v2x = (next.lng - curr.lng) * cosLat;
+    const v2y = next.lat - curr.lat;
+    const l1 = Math.hypot(v1x, v1y);
+    const l2 = Math.hypot(v2x, v2y);
+
+    if (l1 < 1e-6 || l2 < 1e-6) {
+      out.push(curr);
+      continue;
+    }
+
+    const fillet = Math.min(l1, l2) * 0.35;
+    const p0x = (curr.lng * cosLat) + (v1x / l1) * fillet;
+    const p0y = curr.lat + (v1y / l1) * fillet;
+    const cx = curr.lng * cosLat;
+    const cy = curr.lat;
+    const p2x = (curr.lng * cosLat) + (v2x / l2) * fillet;
+    const p2y = curr.lat + (v2y / l2) * fillet;
+
+    for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+      const mt = 1 - t;
+      const x = mt * mt * p0x + 2 * mt * t * cx + t * t * p2x;
+      const y = mt * mt * p0y + 2 * mt * t * cy + t * t * p2y;
+      out.push({ lat: y, lng: x / cosLat });
+    }
+  }
+
+  out.push(raw[raw.length - 1]);
+  return out;
+}
+
 export function polylineDistanceKm(
   points: Array<{ lat: number; lng: number }>
 ): number {
@@ -204,4 +256,80 @@ export function formatCurrencyMillions(millions: number): string {
     return `R$ ${Math.round(millions * 1000).toLocaleString('pt-BR')} mil`;
   }
   return `R$ ${millions.toFixed(1).replace('.', ',')} mi`;
+}
+
+/**
+ * Computes the single central octilinear (45° / 90° transit-diagram style) elbow waypoint
+ * between two coordinates. Corners are smoothed on render/interpolation via buildSmoothSegmentPoints,
+ * allowing users to drag this single center handle closer to either station.
+ * Returns [] if the segment is already nearly horizontal, vertical, or 45° diagonal.
+ */
+export function buildOctilinearWaypoints(
+  from: { lat: number; lng: number },
+  to: { lat: number; lng: number },
+  flip = false
+): Array<[number, number]> {
+  const cosLat = Math.cos(toRad((from.lat + to.lat) / 2)) || 1;
+  const dx = (to.lng - from.lng) * cosLat;
+  const dy = to.lat - from.lat;
+  const adx = Math.abs(dx);
+  const ady = Math.abs(dy);
+  const maxD = Math.max(adx, ady);
+
+  if (maxD < 1e-6) return [];
+  if (
+    adx < 0.05 * ady ||
+    ady < 0.05 * adx ||
+    Math.abs(adx - ady) < 0.05 * maxD
+  ) {
+    return [];
+  }
+
+  const sx = dx >= 0 ? 1 : -1;
+  const sy = dy >= 0 ? 1 : -1;
+
+  let ex: number;
+  let ey: number;
+  if (adx > ady) {
+    const straight = adx - ady;
+    if (!flip) {
+      ex = sx * straight;
+      ey = 0;
+    } else {
+      ex = sx * ady;
+      ey = sy * ady;
+    }
+  } else {
+    const straight = ady - adx;
+    if (!flip) {
+      ex = 0;
+      ey = sy * straight;
+    } else {
+      ex = sx * adx;
+      ey = sy * adx;
+    }
+  }
+
+  const round6 = (n: number) => Math.round(n * 1_000_000) / 1_000_000;
+  return [[round6(from.lat + ey), round6(from.lng + ex / cosLat)]];
+}
+
+/**
+ * Returns the index of the first continuity break between consecutive segments, or -1 if contiguous.
+ */
+export function findLineGapIndex(
+  segments: Array<{ fromStationId: string; toStationId: string }>
+): number {
+  for (let i = 0; i < segments.length - 1; i++) {
+    if (segments[i].toStationId !== segments[i + 1].fromStationId) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+export function hasLineGap(
+  segments: Array<{ fromStationId: string; toStationId: string }>
+): boolean {
+  return findLineGapIndex(segments) !== -1;
 }
