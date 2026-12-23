@@ -13,6 +13,7 @@ import {
   Download,
   Globe,
   HelpCircle,
+  Layers,
   Leaf,
   MapPin,
   MousePointer,
@@ -76,6 +77,7 @@ import {
   type TransitLine,
 } from '../shared/types';
 import { MetroMap, type BaseMapStyle, type MapTool } from './components/MetroMap';
+import { formatDensityLegendLabel } from './utils/densityGrid';
 import {
   buildOctilinearWaypoints,
   buildSegmentPoints,
@@ -270,6 +272,7 @@ export default function App() {
     'octilinear'
   );
   const [simSpeed, setSimSpeed] = useState<number>(1);
+  const [simMonthsElapsed, setSimMonthsElapsed] = useState<number>(0);
 
   // Map tiles (OpenStreetMap Standard as default)
   const [baseMapStyle, setBaseMapStyle] = useState<BaseMapStyle>('osm');
@@ -624,6 +627,7 @@ export default function App() {
       lastMonthIndexRef.current = curMonth;
       const expectedNext = (prevMonth + 1) % 12;
       if (curMonth === expectedNext) {
+        setSimMonthsElapsed((m) => m + 1);
         const monthlyBonus = Number(
           Math.max(
             0,
@@ -1072,6 +1076,7 @@ export default function App() {
       cacheCustomCityInDb(city);
     }
     setActiveLineId(null);
+    setSimMonthsElapsed(0);
     setConnectFromStationId(null);
     setSelectedStationId(null);
     setTool('station');
@@ -1093,6 +1098,7 @@ export default function App() {
     setConnectFromStationId(null);
     setPendingWaypoints([]);
     setActiveLineId(null);
+    setSimMonthsElapsed(0);
     lastMonthIndexRef.current = null;
     setJumpToYearMinutes({ value: INITIAL_YEAR_MINUTES, key: Date.now() });
     clearAutosaveFromDb();
@@ -2953,6 +2959,7 @@ export default function App() {
         connectFromStationId={connectFromStationId}
         selectedStationId={selectedStationId}
         simSpeed={simSpeed}
+        simMonthsElapsed={simMonthsElapsed}
         tariffConfig={tariffConfig}
         operatingSchedules={operatingSchedules}
         showStationLabels={showStationLabels}
@@ -4212,6 +4219,12 @@ export default function App() {
                               {lStat.multimodalBonusPct > 0
                                 ? ` • +${lStat.multimodalBonusPct}% ${lang === 'en' ? 'transfer boost' : 'integração'}`
                                 : ''}
+                              {(lStat.externalBoostPct ?? 0) > 0
+                                ? ` • +${lStat.externalBoostPct}% ${lang === 'en' ? 'Regional/HSR' : 'Regional/TAV'}`
+                                : ''}
+                              {(lStat.todBoostPct ?? 0) > 0
+                                ? ` • +${lStat.todBoostPct}% TOD`
+                                : ''}
                               {lStat.portOrAirportTag === 'airport'
                                 ? lang === 'en'
                                   ? ' • ✈ Airport'
@@ -4659,6 +4672,45 @@ export default function App() {
         )}
       </aside>
       )}
+
+      {/* Floating Quick Toggle + Legend for 500m Hexagonal Density Layer */}
+      {!photoMode && (() => {
+        const legend = formatDensityLegendLabel(lang);
+        return (
+          <div className="density-float-bar">
+            <button
+              type="button"
+              className={`density-toggle-btn ${mapLayers.showDemandHeatmap ? 'active' : ''}`}
+              onClick={() =>
+                setMapLayers((prev) => ({
+                  ...prev,
+                  showDemandHeatmap: !prev.showDemandHeatmap,
+                }))
+              }
+              title={
+                lang === 'en'
+                  ? 'Toggle 500m hexagonal demographic density layer'
+                  : 'Ligar/desligar camada de concentração demográfica (Hexágonos 500 m)'
+              }
+            >
+              <Layers size={14} />
+              <span>{legend.title}</span>
+            </button>
+
+            {mapLayers.showDemandHeatmap && (
+              <div className="density-legend-card">
+                <div className="density-gradient-bar" />
+                <div className="density-legend-labels">
+                  <span>{legend.low}</span>
+                  <span>{legend.med}</span>
+                  <span>{legend.high}</span>
+                  <span>{legend.veryHigh}</span>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Toast Notification */}
       {toast && <div className="toast-banner">{toast}</div>}

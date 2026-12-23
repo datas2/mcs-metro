@@ -14,7 +14,13 @@ import {
   type TrackElevation,
   type TransitLine,
 } from '../../shared/types';
-import { buildSmoothSegmentPoints, hasLineGap, interpolatePolyline } from './geo';
+import {
+  buildSmoothSegmentPoints,
+  hasLineGap,
+  haversineDistanceKm,
+  interpolatePolyline,
+} from './geo';
+import { computeStationTodMultiplier } from './densityGrid';
 import type { CityEvent } from './eventsAndGoals';
 import { estimateStationImpact } from './impact';
 import {
@@ -59,6 +65,8 @@ export interface LineLiveStats {
   portOrAirportTag: 'airport' | 'port' | null;
   isOperating: boolean;
   hasGap?: boolean;
+  externalBoostPct?: number;
+  todBoostPct?: number;
   effectiveTrainsPerDirection: number;
   isExpress: boolean;
   revenuePerCycleMillions: number;
@@ -139,7 +147,8 @@ export function computeSimulationSnapshot(
   activeEvent: CityEvent | null = null,
   operatingSchedules: Record<LineMode, ModeOperatingSchedule> = DEFAULT_OPERATING_SCHEDULES,
   stationBacklog: Record<string, number> = {},
-  vehicleStates: Record<string, VehicleLoadState> = {}
+  vehicleStates: Record<string, VehicleLoadState> = {},
+  simMonthsElapsed = 0
 ): SimulationSnapshot {
   const clock = parseYearMinutes(yearMinutes, city.id);
   const stationsById = new Map<string, Station>();
@@ -160,6 +169,39 @@ export function computeSimulationSnapshot(
       stationModesMap.set(sid, modes);
     }
   }
+
+  // Precompute active external (regional / high-speed rail) hubs & tiers
+  const activeIntercityLines = lines.filter(
+    (l) =>
+      l.mode === 'intercity' &&
+      l.segments.length > 0 &&
+      !hasLineGap(l.segments) &&
+      isModeOperatingNow(operatingSchedules[l.mode], clock.dayIndex, clock.hour)
+  );
+  const tierRank = (t?: string) => (t === 'ultra' ? 3 : t === 'high' ? 2 : 1);
+  let maxIntercityRank = 0;
+  const intercityHubs: Array<{ station: Station; rank: number }> = [];
+  const intercityStationRank = new Map<string, number>();
+
+  for (const icLine of activeIntercityLines) {
+    const r = tierRank(icLine.intercityTier);
+    if (r > maxIntercityRank) maxIntercityRank = r;
+    for (const sid of new Set(icLine.stationIds)) {
+      const prevR = intercityStationRank.get(sid) ?? 0;
+      if (r > prevR) intercityStationRank.set(sid, r);
+      const st = stationsById.get(sid);
+      if (st) intercityHubs.push({ station: st, rank: r });
+    }
+  }
+
+  const networkExternalMult =
+    maxIntercityRank === 3
+      ? 1.12
+      : maxIntercityRank === 2
+        ? 1.08
+        : maxIntercityRank === 1
+          ? 1.05
+          : 1.0;
 
   const trains: ActiveTrain[] = [];
   const lineStats: Record<string, LineLiveStats> = {};
@@ -388,6 +430,10 @@ export function computeSimulationSnapshot(
     let multimodalBonusPct = 0;
     let portOrAirportTag: 'airport' | 'port' | null = null;
     let portAirportRevenueBonus = 0;
+    let todSum = 0;
+    let todCount = 0;
+    let directIcRank = 0;
+    let nearbyIcRank = 0;
 
     for (const sid of uniqueStationIds) {
       const st = stationsById.get(sid);
@@ -409,6 +455,18 @@ export function computeSimulationSnapshot(
         multimodalBonusPct += Math.round((stationMult - 1) * 100);
       }
 
+      if (line.mode !== 'intercity') {
+        const directR = intercityStationRank.get(sid) ?? 0;
+        if (directR > directIcRank) directIcRank = directR;
+        if (directR === 0 && intercityHubs.length > 0) {
+          for (const hub of intercityHubs) {
+            if (haversineDistanceKm(st, hub.station) <= 2.5 && hub.rank > nearbyIcRank) {
+              nearbyIcRank = hub.rank;
+            }
+          }
+        }
+      }
+
       const hubType = hasPortOrAirportConnection(st, city);
       if (hubType) {
         stationMult += 0.4;
@@ -417,6 +475,10 @@ export function computeSimulationSnapshot(
           portOrAirportTag = hubType;
         }
       }
+
+      const todMult = computeStationTodMultiplier(sid, lines, simMonthsElapsed);
+      todSum += todMult;
+      todCount += 1;
 
       const timeMult = getTimeDemandMultiplier(
         clock.dayIndex,
@@ -431,8 +493,32 @@ export function computeSimulationSnapshot(
         clock.hour,
         clock.monthIndex
       );
-      totalStationDemand += (imp.dailyPassengers * timeMult + poiExtra) * stationMult;
+      totalStationDemand +=
+        (imp.dailyPassengers * todMult * timeMult + poiExtra) * stationMult;
     }
+
+    const avgTodBoostPct =
+      todCount > 0 ? Math.round((todSum / todCount - 1) * 100) : 0;
+
+    let externalLineMult = 1.0;
+    if (line.mode !== 'intercity' && maxIntercityRank > 0) {
+      const localBonus =
+        directIcRank === 3
+          ? 0.5
+          : directIcRank === 2
+            ? 0.38
+            : directIcRank === 1
+              ? 0.25
+              : nearbyIcRank === 3
+                ? 0.25
+                : nearbyIcRank === 2
+                  ? 0.18
+                  : nearbyIcRank === 1
+                    ? 0.1
+                    : 0;
+      externalLineMult = networkExternalMult * (1 + localBonus);
+    }
+    const externalBoostPct = Math.round((externalLineMult - 1) * 100);
 
     const lineKm = line.segments.reduce((acc, s) => acc + s.distanceKm, 0);
     let lineFareBrl = 5.0;
@@ -518,6 +604,7 @@ export function computeSimulationSnapshot(
         fareElasticity *
         (multimodalBonusPct > 0 ? integrationDemandFactor : 1) *
         intercityIntFactor *
+        externalLineMult *
         eventDemandFactor
     );
     const dailyRiders = Math.min(maxDailyFleetCapacity, rawDailyRiders);
@@ -602,6 +689,8 @@ export function computeSimulationSnapshot(
       multimodalBonusPct: Math.min(120, multimodalBonusPct),
       portOrAirportTag,
       isOperating,
+      externalBoostPct,
+      todBoostPct: avgTodBoostPct,
       effectiveTrainsPerDirection,
       isExpress,
       revenuePerCycleMillions: Number(lineRevenue.toFixed(4)),

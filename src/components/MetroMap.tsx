@@ -20,6 +20,7 @@ import {
   calculateSegmentCostMillions,
   polylineDistanceKm,
 } from '../utils/geo';
+import { computeHexDensityGrid } from '../utils/densityGrid';
 import type { CityEvent } from '../utils/eventsAndGoals';
 import {
   getElevationLabel,
@@ -66,6 +67,7 @@ interface MetroMapProps {
   connectFromStationId: string | null;
   selectedStationId: string | null;
   simSpeed: number;
+  simMonthsElapsed?: number;
   tariffConfig?: TariffConfig;
   operatingSchedules?: Record<LineMode, ModeOperatingSchedule>;
   showStationLabels?: boolean;
@@ -111,6 +113,7 @@ export function MetroMap({
   connectFromStationId,
   selectedStationId,
   simSpeed,
+  simMonthsElapsed = 0,
   tariffConfig = DEFAULT_TARIFF_CONFIG,
   operatingSchedules = DEFAULT_OPERATING_SCHEDULES,
   showStationLabels = false,
@@ -140,6 +143,7 @@ export function MetroMap({
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const heatmapLayerRef = useRef<L.LayerGroup | null>(null);
+  const hexCanvasRendererRef = useRef<L.Canvas | null>(null);
   const polesLayerRef = useRef<L.LayerGroup | null>(null);
   const hoverCircleRef = useRef<L.Circle | null>(null);
   const tracksLayerRef = useRef<L.LayerGroup | null>(null);
@@ -175,6 +179,7 @@ export function MetroMap({
     connectFromStationId,
     selectedStationId,
     simSpeed,
+    simMonthsElapsed,
     tariffConfig,
     operatingSchedules,
     showStationLabels,
@@ -203,6 +208,7 @@ export function MetroMap({
     connectFromStationId,
     selectedStationId,
     simSpeed,
+    simMonthsElapsed,
     tariffConfig,
     operatingSchedules,
     showStationLabels,
@@ -234,6 +240,7 @@ export function MetroMap({
     L.control.zoom({ position: 'bottomright' }).addTo(map);
 
     heatmapLayerRef.current = L.layerGroup().addTo(map);
+    hexCanvasRendererRef.current = L.canvas({ padding: 0.5 });
     polesLayerRef.current = L.layerGroup().addTo(map);
     tracksLayerRef.current = L.layerGroup().addTo(map);
     previewLayerRef.current = L.layerGroup().addTo(map);
@@ -1031,7 +1038,7 @@ export function MetroMap({
     lang,
   ]);
 
-  // Render demand heatmap layer when toggled on
+  // Render 500m-edge hexagonal demographic density layer when toggled on
   useEffect(() => {
     const heatmapLayer = heatmapLayerRef.current;
     if (!heatmapLayer) return;
@@ -1039,48 +1046,57 @@ export function MetroMap({
 
     if (!mapLayers.showDemandHeatmap) return;
 
-    const maxTrips = Math.max(
-      1,
-      ...cityPoles.map((p) => p.dailyTripsGenerated)
-    );
-    for (const pole of cityPoles) {
-      const intensity = Math.min(1, pole.dailyTripsGenerated / maxTrips);
-      const radiusMeters = 550 + intensity * 1400;
-      const color =
-        intensity >= 0.72 ? '#ef4444' : intensity >= 0.4 ? '#f59e0b' : '#38bdf8';
+    const cells = computeHexDensityGrid({
+      city: currentCity,
+      stations,
+      lines,
+      simMonthsElapsed,
+    });
+    const renderer = hexCanvasRendererRef.current ?? undefined;
+    const isEn = lang === 'en';
 
-      // Outer soft glow
-      L.circle([pole.lat, pole.lng], {
-        radius: radiusMeters,
-        stroke: false,
-        fillColor: color,
-        fillOpacity: 0.14 + intensity * 0.14,
-        interactive: false,
-      }).addTo(heatmapLayer);
+    for (const cell of cells) {
+      const poly = L.polygon(cell.vertices, {
+        renderer,
+        stroke: true,
+        color: cell.color,
+        weight: 0.8,
+        opacity: 0.34,
+        fillColor: cell.color,
+        fillOpacity: cell.fillOpacity,
+        interactive: true,
+      });
 
-      // Inner core
-      L.circle([pole.lat, pole.lng], {
-        radius: radiusMeters * 0.45,
-        stroke: false,
-        fillColor: color,
-        fillOpacity: 0.22 + intensity * 0.16,
-        interactive: false,
-      }).addTo(heatmapLayer);
+      const todLine =
+        cell.todBoostPct > 0
+          ? `<br/>${isEn ? 'Transit TOD boost' : 'Adensamento TOD'}: <strong>+${cell.todBoostPct}%</strong>`
+          : '';
+      const extLine =
+        cell.externalBoostPct > 0
+          ? `<br/>${isEn ? 'Regional/HSR boost' : 'Impulso Regional/TAV'}: <strong>+${cell.externalBoostPct}%</strong>`
+          : '';
+      poly.bindTooltip(
+        `<strong>~${cell.densityPerKm2.toLocaleString(isEn ? 'en-US' : 'pt-BR')} ${isEn ? 'pop/km²' : 'hab/km²'}</strong>${todLine}${extLine}`,
+        { sticky: true }
+      );
+
+      poly.on('click', (e: L.LeafletMouseEvent) => {
+        if (propsRef.current.tool === 'station') {
+          L.DomEvent.stopPropagation(e);
+          propsRef.current.onMapClickAddStation(e.latlng.lat, e.latlng.lng);
+        } else if (
+          propsRef.current.tool === 'connect' &&
+          propsRef.current.connectFromStationId &&
+          propsRef.current.onMapAddWaypoint
+        ) {
+          L.DomEvent.stopPropagation(e);
+          propsRef.current.onMapAddWaypoint(e.latlng.lat, e.latlng.lng);
+        }
+      });
+
+      poly.addTo(heatmapLayer);
     }
-
-    for (const st of stations) {
-      const daily = st.impact?.dailyPassengers ?? 0;
-      if (daily <= 0) continue;
-      const norm = Math.min(1, daily / 35000);
-      L.circle([st.lat, st.lng], {
-        radius: 360 + norm * 650,
-        stroke: false,
-        fillColor: norm >= 0.65 ? '#f97316' : '#22d3ee',
-        fillOpacity: 0.18 + norm * 0.12,
-        interactive: false,
-      }).addTo(heatmapLayer);
-    }
-  }, [mapLayers.showDemandHeatmap, cityPoles, stations]);
+  }, [mapLayers.showDemandHeatmap, currentCity, stations, lines, simMonthsElapsed, lang]);
 
   // Smooth bi-directional train animation loop + real-time station queues & line stats
   useEffect(() => {
@@ -1098,6 +1114,7 @@ export function MetroMap({
         lines: curLines,
         stations: curStations,
         simSpeed: curSpeed,
+        simMonthsElapsed: curSimMonths,
         tariffConfig: curTariff,
         operatingSchedules: curSchedules,
         showStationLabels: curShowLabels,
@@ -1123,7 +1140,8 @@ export function MetroMap({
         curEvent,
         curSchedules,
         stationBacklogRef.current,
-        vehicleStatesRef.current
+        vehicleStatesRef.current,
+        curSimMonths
       );
       if (curSpeed > 0) {
         stationBacklogRef.current = snapshot.nextStationBacklog;

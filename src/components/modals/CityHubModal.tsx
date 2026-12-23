@@ -610,8 +610,8 @@ export default function CityHubModal({
               />
               <span>
                 {isEn
-                  ? 'Demand & hub generator heatmap'
-                  : 'Heatmap de demanda e polos geradores'}
+                  ? 'Demographic density layer (500m Hexagons)'
+                  : 'Concentração demográfica (Hexágonos 500 m)'}
               </span>
             </label>
             <label className="toggle-inline">

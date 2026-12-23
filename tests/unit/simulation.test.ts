@@ -225,4 +225,72 @@ describe('Simulation Snapshot & Economy Realism', () => {
     );
     assert.ok(withBacklog.stationQueues['h1'].waitingCount > termQueue.waitingCount);
   });
+
+  it('boosts urban line demand when an external regional/HSR line connects or is nearby', () => {
+    const netStations: Station[] = [
+      { id: 't1', name: 'Terminal Regional', lat: -22.612, lng: -46.701, kind: 'terminal', createdAt: 1 },
+      { id: 'u1', name: 'Bairro A', lat: -22.618, lng: -46.708, kind: 'standard', createdAt: 2 },
+      { id: 'u2', name: 'Bairro B', lat: -22.625, lng: -46.715, kind: 'standard', createdAt: 3 },
+      { id: 'r_far', name: 'Cidade Vizinha', lat: -22.85, lng: -47.05, kind: 'regional_station', createdAt: 4 },
+    ];
+    const connectedMetro: TransitLine = {
+      id: 'm_conn',
+      name: 'Metrô Conectado',
+      code: 'M1',
+      color: '#2563eb',
+      mode: 'metro',
+      stationIds: ['t1', 'u1'],
+      segments: [{ id: 'sm1', fromStationId: 't1', toStationId: 'u1', elevation: 'underground', distanceKm: 1.0, costMillions: 80 }],
+      trainsPerDirection: 6,
+    };
+    const nearbyBus: TransitLine = {
+      id: 'b_near',
+      name: 'Ônibus Próximo',
+      code: 'B2',
+      color: '#f59e0b',
+      mode: 'bus',
+      stationIds: ['u1', 'u2'],
+      segments: [{ id: 'sb2', fromStationId: 'u1', toStationId: 'u2', elevation: 'street', distanceKm: 1.1, costMillions: 0.2 }],
+      trainsPerDirection: 5,
+    };
+    const hsrLine: TransitLine = {
+      id: 'ic_tav',
+      name: 'TAV Express',
+      code: 'TAV1',
+      color: '#a855f7',
+      mode: 'intercity',
+      intercityTier: 'ultra',
+      stationIds: ['t1', 'r_far'],
+      segments: [{ id: 'sic1', fromStationId: 't1', toStationId: 'r_far', elevation: 'elevated', distanceKm: 44, costMillions: 1200 }],
+      trainsPerDirection: 4,
+    };
+
+    const withoutHsr = computeSimulationSnapshot(
+      [connectedMetro, nearbyBus],
+      netStations,
+      10,
+      TEST_CITY,
+      DEFAULT_TARIFF_CONFIG,
+      60 * 1440 + 8 * 60
+    );
+    const withHsr = computeSimulationSnapshot(
+      [connectedMetro, nearbyBus, hsrLine],
+      netStations,
+      10,
+      TEST_CITY,
+      DEFAULT_TARIFF_CONFIG,
+      60 * 1440 + 8 * 60
+    );
+
+    assert.ok(
+      withHsr.lineStats['m_conn'].dailyRiders > withoutHsr.lineStats['m_conn'].dailyRiders
+    );
+    assert.ok(
+      withHsr.lineStats['b_near'].dailyRiders > withoutHsr.lineStats['b_near'].dailyRiders
+    );
+    assert.ok(
+      (withHsr.lineStats['m_conn'].externalBoostPct ?? 0) >
+        (withHsr.lineStats['b_near'].externalBoostPct ?? 0)
+    );
+  });
 });
