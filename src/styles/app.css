@@ -492,12 +492,15 @@ body,
 }
 
 .station-dot {
-  width: 14px;
-  height: 14px;
+  width: 17px;
+  height: 17px;
   border-radius: 50%;
   background: #ffffff;
-  border: 3.5px solid var(--ring-color, #334155);
+  color: #0f172a;
+  border: 3px solid var(--ring-color, #334155);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  display: grid;
+  place-items: center;
   transition: transform 0.12s ease;
 }
 
@@ -2544,4 +2547,101 @@ body,
   justify-content: space-between;
   font-size: 10px;
   color: #cbd5e1;
+}
+
+.train-badge.veh-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.veh-rotator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.55));
+  transition: transform 0.08s linear;
+}
+
+.veh-code-tag {
+  position: absolute;
+  top: -7px;
+  right: 2px;
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 1;
+  padding: 1.5px 4px;
+  border-radius: 999px;
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+
+@keyframes wakeRipple {
+  0%, 100% {
+    opacity: 0.95;
+    transform: translateX(0);
+  }
+  50% {
+    opacity: 0.45;
+    transform: translateX(-2px);
+  }
+}
+
+@keyframes gondolaSway {
+  0%, 100% {
+    transform: rotate(-4deg);
+  }
+  50% {
+    transform: rotate(4deg);
+  }
+}
+
+.veh-wake {
+  animation: wakeRipple 0.7s ease-in-out infinite;
+}
+
+.veh-gondola {
+  transform-origin: 11px 2px;
+  animation: gondolaSway 1.6s ease-in-out infinite;
+}
+
+.station-pin.is-pier .station-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  transform: rotate(45deg);
+}
+
+.station-pin.is-pier .station-dot svg {
+  transform: rotate(-45deg);
+}
+
+.station-pin.is-terminal .station-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+
+.station-pin.is-bus-stop .station-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+}
+
+.station-pin.is-regional-station .station-dot {
+  width: 21px;
+  height: 21px;
+  clip-path: polygon(25% 4%, 75% 4%, 98% 50%, 75% 96%, 25% 96%, 2% 50%);
+  border: none;
+  box-shadow: inset 0 0 0 2.5px var(--ring-color, #a855f7), 0 2px 6px rgba(0, 0, 0, 0.5);
 }

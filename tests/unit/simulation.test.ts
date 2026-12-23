@@ -292,5 +292,7 @@ describe('Simulation Snapshot & Economy Realism', () => {
       (withHsr.lineStats['m_conn'].externalBoostPct ?? 0) >
         (withHsr.lineStats['b_near'].externalBoostPct ?? 0)
     );
+    const hsrTrain = withHsr.trains.find((t) => t.lineId === 'ic_tav');
+    assert.equal(hsrTrain?.intercityTier, 'ultra');
   });
 });

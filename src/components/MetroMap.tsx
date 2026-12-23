@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import {
   DEFAULT_OPERATING_SCHEDULES,
@@ -10,6 +10,7 @@ import {
   type MapVisualLayers,
   type ModeOperatingSchedule,
   type Station,
+  type StationKind,
   type TariffConfig,
   type TrackElevation,
   type TransitLine,
@@ -20,7 +21,10 @@ import {
   calculateSegmentCostMillions,
   polylineDistanceKm,
 } from '../utils/geo';
-import { computeHexDensityGrid } from '../utils/densityGrid';
+import {
+  computeHexDensityGrid,
+  getAdaptiveHexEdgeKm,
+} from '../utils/densityGrid';
 import type { CityEvent } from '../utils/eventsAndGoals';
 import {
   getElevationLabel,
@@ -31,6 +35,7 @@ import {
 import { getSegmentPoiCostFactor } from '../utils/poiEngine';
 import {
   computeSimulationSnapshot,
+  type ActiveTrain,
   type SimulationSnapshot,
   type VehicleLoadState,
 } from '../utils/simulation';
@@ -46,6 +51,136 @@ function escapeHtml(raw: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function getStationKindSvg(kind: StationKind): string {
+  if (kind === 'bus_stop') {
+    return `<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="2.5" width="10" height="9" rx="2"/><path d="M3 7.5h10M5.5 11.5v2M10.5 11.5v2"/><circle cx="5.5" cy="9.5" r="0.7" fill="currentColor"/><circle cx="10.5" cy="9.5" r="0.7" fill="currentColor"/></svg>`;
+  }
+  if (kind === 'pier') {
+    return `<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="3.5" r="1.4"/><path d="M8 5v7.5M5.5 7h5M3.5 10c.7 2 2.4 3 4.5 3s3.8-1 4.5-3"/></svg>`;
+  }
+  if (kind === 'regional_station') {
+    return `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 11.5V4.8c0-1.4 1.5-2.3 3.5-2.3s3.5.9 3.5 2.3v6.7H4.5z"/><path d="M4.5 8h7M5.5 11.5l-1.5 2M10.5 11.5l1.5 2"/></svg>`;
+  }
+  if (kind === 'terminal') {
+    return `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5.5h10M10.5 3L13 5.5 10.5 8M13 10.5H3M5.5 8L3 10.5 5.5 13"/></svg>`;
+  }
+  // standard metro/rail station roundel emblem
+  return `<svg viewBox="0 0 16 16" width="9" height="9" fill="none"><circle cx="8" cy="8" r="3" fill="currentColor" opacity="0.85"/></svg>`;
+}
+
+function getVehicleSpriteSignature(train: ActiveTrain): string {
+  return `${train.mode}:${train.wagons ?? 0}:${train.busType ?? ''}:${train.intercityTier ?? ''}:${train.lineColor}`;
+}
+
+function buildVehicleSpriteHtml(train: ActiveTrain): string {
+  const color = escapeHtml(train.lineColor);
+  const code = escapeHtml(train.lineCode);
+  const angle = Math.round(train.bearing - 90);
+  let bodySvg = '';
+
+  if (train.mode === 'ferry') {
+    bodySvg = `<svg class="veh-svg veh-ferry" viewBox="0 0 36 18" width="32" height="16">
+      <path class="veh-wake" d="M2 5 L9 7 M2 13 L9 11 M0 9 L7 9" stroke="#bae6fd" stroke-width="1.4" stroke-linecap="round" fill="none"/>
+      <path d="M8 4 L25 4 L34 9 L25 14 L8 14 Z" fill="${color}" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/>
+      <rect x="13" y="6" width="9" height="6" rx="1.5" fill="#e0f2fe" opacity="0.9"/>
+    </svg>`;
+  } else if (train.mode === 'cable_car') {
+    bodySvg = `<svg class="veh-svg veh-gondola" viewBox="0 0 22 22" width="20" height="20">
+      <line x1="11" y1="1" x2="11" y2="5" stroke="#cbd5e1" stroke-width="1.8"/>
+      <rect x="4" y="5" width="14" height="12" rx="3.5" fill="${color}" stroke="#ffffff" stroke-width="1.6"/>
+      <rect x="6.5" y="7.5" width="9" height="5" rx="1.2" fill="#e0f2fe" opacity="0.9"/>
+    </svg>`;
+  } else if (train.mode === 'bus' || train.mode === 'brt' || train.mode === 'trolleybus') {
+    const isBi =
+      train.mode === 'bus'
+        ? train.busType === 'biarticulated'
+        : train.mode === 'brt'
+          ? (train.wagons ?? 2) >= 2
+          : (train.wagons ?? 1) >= 2;
+    const isMicro = train.mode === 'bus' && train.busType === 'micro';
+    if (isBi) {
+      bodySvg = `<svg class="veh-svg veh-bus" viewBox="0 0 42 14" width="38" height="13">
+        <rect x="2" y="2" width="11" height="10" rx="2" fill="${color}" stroke="#fff" stroke-width="1.3"/>
+        <rect x="13" y="3.5" width="3" height="7" fill="#0f172a"/>
+        <rect x="16" y="2" width="10" height="10" rx="1.5" fill="${color}" stroke="#fff" stroke-width="1.3"/>
+        <rect x="26" y="3.5" width="3" height="7" fill="#0f172a"/>
+        <rect x="29" y="2" width="11" height="10" rx="2.5" fill="${color}" stroke="#fff" stroke-width="1.3"/>
+        <rect x="36" y="3.5" width="2.5" height="7" rx="0.8" fill="#fef08a"/>
+        ${train.mode === 'trolleybus' ? '<path d="M12 5 L4 2 M12 9 L4 12" stroke="#fde047" stroke-width="1.3" stroke-linecap="round"/>' : ''}
+      </svg>`;
+    } else if (isMicro) {
+      bodySvg = `<svg class="veh-svg veh-bus" viewBox="0 0 22 14" width="20" height="13">
+        <rect x="2" y="2.5" width="18" height="9" rx="2.5" fill="${color}" stroke="#fff" stroke-width="1.4"/>
+        <rect x="15.5" y="4" width="2.5" height="6" rx="0.7" fill="#fef08a"/>
+      </svg>`;
+    } else {
+      bodySvg = `<svg class="veh-svg veh-bus" viewBox="0 0 28 14" width="26" height="13">
+        <rect x="2" y="2" width="24" height="10" rx="2.5" fill="${color}" stroke="#fff" stroke-width="1.4"/>
+        <rect x="21" y="3.5" width="3" height="7" rx="0.8" fill="#fef08a"/>
+        ${train.mode === 'trolleybus' ? '<path d="M12 5 L3 2 M12 9 L3 12" stroke="#fde047" stroke-width="1.3" stroke-linecap="round"/>' : ''}
+      </svg>`;
+    }
+  } else {
+    // Rail modes: metro, vlt, monorail, intercity — render exact wagon count!
+    const rawWagons =
+      train.wagons ??
+      (train.mode === 'metro'
+        ? 6
+        : train.mode === 'intercity'
+          ? 6
+          : train.mode === 'monorail'
+            ? 4
+            : 2);
+    const carCount = Math.max(1, Math.min(12, rawWagons));
+    const carW = carCount > 8 ? 5.5 : carCount > 5 ? 6.5 : 8;
+    const gap = 1.6;
+    const noseBonus = train.mode === 'intercity' ? 5 : 2;
+    const totalW = 4 + carCount * carW + (carCount - 1) * gap + noseBonus;
+
+    const cars: string[] = [];
+    for (let i = 0; i < carCount; i++) {
+      const x = 2 + i * (carW + gap);
+      const isLead = i === carCount - 1;
+      if (isLead && train.mode === 'intercity') {
+        cars.push(
+          `<path d="M${x} 2 L${x + carW} 2 Q${x + carW + 5} 7 ${x + carW} 12 L${x} 12 Z" fill="${color}" stroke="#fff" stroke-width="1.2"/>`
+        );
+        cars.push(`<circle cx="${x + carW + 1.5}" cy="7" r="1.2" fill="#fef08a"/>`);
+      } else {
+        cars.push(
+          `<rect x="${x}" y="2" width="${carW}" height="10" rx="${isLead || i === 0 ? 2.2 : 1}" fill="${color}" stroke="#fff" stroke-width="1.2"/>`
+        );
+        if (isLead) {
+          cars.push(
+            `<rect x="${x + carW - 2.2}" y="4" width="1.6" height="6" rx="0.5" fill="#fef08a"/>`
+          );
+        }
+      }
+      if (train.mode === 'vlt' && i === Math.floor(carCount / 2)) {
+        cars.push(
+          `<path d="M${x + 1.5} 7 L${x + carW / 2} 4 L${x + carW - 1.5} 7 L${x + carW / 2} 10 Z" fill="none" stroke="#fde047" stroke-width="1"/>`
+        );
+      }
+    }
+
+    const speedStreak =
+      train.mode === 'intercity' && train.intercityTier !== 'medium'
+        ? `<line x1="0" y1="5" x2="3" y2="5" stroke="#e0f2fe" stroke-width="1.2" class="veh-wake"/><line x1="0" y1="9" x2="3" y2="9" stroke="#e0f2fe" stroke-width="1.2" class="veh-wake"/>`
+        : '';
+
+    bodySvg = `<svg class="veh-svg veh-rail" viewBox="0 0 ${totalW} 14" width="${Math.min(72, Math.round(totalW * 1.15))}" height="14">
+      ${speedStreak}
+      <line x1="3" y1="7" x2="${totalW - 4}" y2="7" stroke="#0f172a" stroke-width="3"/>
+      ${cars.join('')}
+    </svg>`;
+  }
+
+  return `<div class="train-badge veh-wrap ${train.elevation} ${train.isDwelling ? 'dwelling' : ''} ${train.isCompact ? 'compact' : ''}">
+    <div class="veh-rotator" style="transform: rotate(${angle}deg)">${bodySvg}</div>
+    <span class="veh-code-tag" style="background:${color}">${code}</span>
+  </div>`;
 }
 
 interface MetroMapProps {
@@ -155,6 +290,8 @@ export function MetroMap({
   const alertsLayerRef = useRef<L.LayerGroup | null>(null);
   const trainsLayerRef = useRef<L.LayerGroup | null>(null);
   const trainMarkersRef = useRef<Map<string, L.Marker>>(new Map());
+  const trainSpriteSigRef = useRef<Map<string, string>>(new Map());
+  const [viewportRev, setViewportRev] = useState(0);
   const yearMinutesRef = useRef<number>(INITIAL_YEAR_MINUTES);
   const stationBacklogRef = useRef<Record<string, number>>({});
   const vehicleStatesRef = useRef<Record<string, VehicleLoadState>>({});
@@ -300,6 +437,7 @@ export function MetroMap({
 
     map.on('moveend', () => {
       const c = map.getCenter();
+      setViewportRev((v) => v + 1);
       propsRef.current.onViewChange?.([c.lat, c.lng], map.getZoom());
     });
 
@@ -749,7 +887,7 @@ export function MetroMap({
 
       const iconHtml = `
         <div class="station-pin ${isHub ? 'is-hub' : ''} ${isTerminal ? 'is-terminal' : ''} ${isBusStop ? 'is-bus-stop' : ''} ${isPier ? 'is-pier' : ''} ${isRegional ? 'is-regional-station' : ''} ${isOrigin ? 'is-origin' : ''} ${isSelected ? 'is-selected' : ''}" style="--ring-color: ${ringColor}">
-          <span class="station-dot">${isTerminal ? 'T' : isBusStop ? 'B' : isPier ? 'A' : isRegional ? 'R' : ''}</span>
+          <span class="station-dot">${getStationKindSvg(station.kind ?? 'standard')}</span>
           ${showStationLabels ? `<span class="station-queue-badge" style="display:none">0</span><span class="station-label">${isTerminal ? '⇄ ' : ''}${escapeHtml(station.name)}${modesTag ? ` · ${escapeHtml(modesTag)}` : ''}</span>` : ''}
         </div>
       `;
@@ -1068,19 +1206,32 @@ export function MetroMap({
     lang,
   ]);
 
-  // Render 500m-edge hexagonal demographic density layer when toggled on
+  // Render hexagonal demographic density layer up to 100km from city center
   useEffect(() => {
     const heatmapLayer = heatmapLayerRef.current;
+    const map = mapRef.current;
     if (!heatmapLayer) return;
     heatmapLayer.clearLayers();
 
     if (!mapLayers.showDemandHeatmap) return;
 
+    const curZoom = map ? map.getZoom() : 13;
+    const mapBounds = map ? map.getBounds() : undefined;
     const cells = computeHexDensityGrid({
       city: currentCity,
       stations,
       lines,
       simMonthsElapsed,
+      edgeKm: getAdaptiveHexEdgeKm(curZoom),
+      maxRadiusKm: 100,
+      bounds: mapBounds
+        ? {
+            south: mapBounds.getSouth(),
+            north: mapBounds.getNorth(),
+            west: mapBounds.getWest(),
+            east: mapBounds.getEast(),
+          }
+        : undefined,
     });
     const renderer = hexCanvasRendererRef.current ?? undefined;
     const isEn = lang === 'en';
@@ -1126,7 +1277,7 @@ export function MetroMap({
 
       poly.addTo(heatmapLayer);
     }
-  }, [mapLayers.showDemandHeatmap, currentCity, stations, lines, simMonthsElapsed, lang]);
+  }, [mapLayers.showDemandHeatmap, currentCity, stations, lines, simMonthsElapsed, viewportRev, lang]);
 
   // Smooth bi-directional train animation loop + real-time station queues & line stats
   useEffect(() => {
@@ -1290,23 +1441,22 @@ export function MetroMap({
           if (!activeIds.has(id)) {
             trainsLayer.removeLayer(marker);
             trainMarkersRef.current.delete(id);
+            trainSpriteSigRef.current.delete(id);
           }
         }
 
-        // Update or create train markers
+        // Update or create train markers with distinct 2D mode sprites
         for (const train of activeTrains) {
           let marker = trainMarkersRef.current.get(train.id);
           const dirArrow = train.direction === 'forward' ? '▸' : '◂';
+          const sig = getVehicleSpriteSignature(train);
 
           if (!marker) {
             const icon = L.divIcon({
               className: 'train-div-icon',
-              html: `<div class="train-badge ${train.elevation} ${train.isDwelling ? 'dwelling' : ''} ${train.isCompact ? 'compact' : ''}" style="background:${train.lineColor}">
-                <span class="train-code">${train.lineCode}</span>
-                <span class="train-arrow" style="transform: rotate(${Math.round(train.bearing - 90)}deg)">➤</span>
-              </div>`,
-              iconSize: [34, 20],
-              iconAnchor: [17, 10],
+              html: buildVehicleSpriteHtml(train),
+              iconSize: [52, 24],
+              iconAnchor: [26, 12],
             });
 
             marker = L.marker([train.lat, train.lng], {
@@ -1314,22 +1464,33 @@ export function MetroMap({
               zIndexOffset: 900,
               interactive: true,
             });
-            marker.bindTooltip('', { direction: 'top', offset: [0, -8] });
-            marker.bindPopup('', { offset: [0, -8] });
+            marker.bindTooltip('', { direction: 'top', offset: [0, -10] });
+            marker.bindPopup('', { offset: [0, -10] });
             marker.addTo(trainsLayer);
             trainMarkersRef.current.set(train.id, marker);
+            trainSpriteSigRef.current.set(train.id, sig);
           } else {
             marker.setLatLng([train.lat, train.lng]);
+            if (trainSpriteSigRef.current.get(train.id) !== sig) {
+              marker.setIcon(
+                L.divIcon({
+                  className: 'train-div-icon',
+                  html: buildVehicleSpriteHtml(train),
+                  iconSize: [52, 24],
+                  iconAnchor: [26, 12],
+                })
+              );
+              trainSpriteSigRef.current.set(train.id, sig);
+            }
             const el = marker.getElement();
             if (el) {
               const badge = el.querySelector('.train-badge') as HTMLElement | null;
-              const arrow = el.querySelector('.train-arrow') as HTMLElement | null;
+              const rot = el.querySelector('.veh-rotator') as HTMLElement | null;
               if (badge) {
-                badge.className = `train-badge ${train.elevation} ${train.isDwelling ? 'dwelling' : ''} ${train.isCompact ? 'compact' : ''}`;
-                badge.style.background = train.lineColor;
+                badge.className = `train-badge veh-wrap ${train.elevation} ${train.isDwelling ? 'dwelling' : ''} ${train.isCompact ? 'compact' : ''}`;
               }
-              if (arrow) {
-                arrow.style.transform = `rotate(${Math.round(train.bearing - 90)}deg)`;
+              if (rot) {
+                rot.style.transform = `rotate(${Math.round(train.bearing - 90)}deg)`;
               }
             }
           }

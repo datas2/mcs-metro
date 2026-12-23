@@ -1346,33 +1346,81 @@ export default function App() {
     ]
   );
 
-  const handlePromoteToTerminal = (stationId: string) => {
+  const handleChangeStationKind = (stationId: string, nextKind: StationKind) => {
     const st = stations.find((s) => s.id === stationId);
-    if (!st) return;
-    const connectedLine = lines.find((l) => l.stationIds.includes(stationId));
-    const refMode = connectedLine?.mode ?? effectivePreviewMode;
-    const upgradeCost = getPromoteTerminalCostMillions(st, refMode);
-    if (budgetMode === 'realistic' && budgetMillions < upgradeCost) {
+    if (!st || (st.kind ?? 'standard') === nextKind) return;
+
+    const connectedLines = lines.filter(
+      (l) => l.segments.length > 0 && l.stationIds.includes(stationId)
+    );
+    const allowedSet = new Set(STATION_KIND_SPECS[nextKind].allowedModes);
+    const incompatibleLine = connectedLines.find((l) => !allowedSet.has(l.mode));
+    if (incompatibleLine) {
       showToast(
-        `Orçamento insuficiente para promover a Terminal (${formatCurrencyMillions(upgradeCost)}).`
+        lang === 'en'
+          ? `Connected line ${incompatibleLine.code} (${getModeLabel(lang, incompatibleLine.mode)}) is incompatible with ${getStationKindLabel(lang, nextKind)}. Use Station or Hub Terminal.`
+          : `A linha conectada ${incompatibleLine.code} (${getModeLabel(lang, incompatibleLine.mode)}) é incompatível com ${getStationKindLabel(lang, nextKind)}.`
       );
       return;
     }
-    setStations((prev) =>
-      prev.map((s) =>
-        s.id === stationId
-          ? {
-              ...s,
-              kind: 'terminal',
-              buildCostMillions: Number(((s.buildCostMillions ?? 0) + upgradeCost).toFixed(2)),
-              name: s.name.startsWith('Terminal') ? s.name : `Terminal ${s.name}`,
-            }
-          : s
-      )
+
+    const refMode = connectedLines[0]?.mode ?? effectivePreviewMode;
+    const prevCost =
+      st.buildCostMillions ??
+      getStationBuildCostMillions(st.kind ?? 'standard', refMode);
+    const nextTotalCost =
+      nextKind === 'terminal'
+        ? Number((prevCost + getPromoteTerminalCostMillions(st, refMode)).toFixed(2))
+        : getStationBuildCostMillions(nextKind, refMode);
+
+    const diff = Number((nextTotalCost - prevCost).toFixed(2));
+    if (diff > 0 && budgetMode === 'realistic' && budgetMillions < diff) {
+      showToast(
+        lang === 'en'
+          ? `Insufficient budget to convert (${formatCurrencyMillions(diff)}).`
+          : `Orçamento insuficiente para converter (${formatCurrencyMillions(diff)}).`
+      );
+      return;
+    }
+
+    pushUndoSnapshot(
+      lang === 'en'
+        ? `Change ${st.name} to ${getStationKindLabel('en', nextKind)}`
+        : `Alterar ${st.name} para ${getStationKindLabel('pt', nextKind)}`
     );
-    setBudgetMillions((prev) => Number((prev - upgradeCost).toFixed(1)));
+
+    const budgetDelta = diff >= 0 ? -diff : Math.abs(diff) * 0.65;
+    const nextName =
+      nextKind === 'terminal' && !st.name.startsWith('Terminal')
+        ? `Terminal ${st.name}`
+        : st.name;
+
+    const updatedStation: Station = {
+      ...st,
+      kind: nextKind,
+      name: nextName,
+      buildCostMillions: nextTotalCost,
+      impact: estimateStationImpact(
+        st.lat,
+        st.lng,
+        currentCity,
+        stations.filter((o) => o.id !== stationId),
+        activeElevation,
+        catchmentRadiusMeters,
+        refMode,
+        nextKind,
+        cities
+      ),
+    };
+
+    setStations((prev) =>
+      prev.map((s) => (s.id === stationId ? updatedStation : s))
+    );
+    setBudgetMillions((prev) => Number((prev + budgetDelta).toFixed(1)));
     showToast(
-      `Estação promovida a Terminal Centralizador (-${formatCurrencyMillions(upgradeCost)})!`
+      lang === 'en'
+        ? `${updatedStation.name} converted to ${getStationKindLabel('en', nextKind)}${diff > 0 ? ` (-${formatCurrencyMillions(diff)})` : diff < 0 ? ` (+${formatCurrencyMillions(budgetDelta)} refund)` : ''}!`
+        : `${updatedStation.name} alterado para ${getStationKindLabel('pt', nextKind)}${diff > 0 ? ` (-${formatCurrencyMillions(diff)})` : diff < 0 ? ` (+${formatCurrencyMillions(budgetDelta)} reembolso)` : ''}!`
     );
   };
 
@@ -1740,6 +1788,9 @@ export default function App() {
           connectStations(connectFromStationId, stationId, activeElevation);
         }
       } else {
+        setTool('select');
+        setLeftCollapsed(false);
+        setSelectedSegment(null);
         setSelectedStationId(stationId);
       }
     },
@@ -3929,24 +3980,48 @@ export default function App() {
                   <Trash2 size={12} /> {lang === 'en' ? 'Delete' : 'Excluir'}
                 </button>
               </div>
-              {selectedStation.kind !== 'terminal' && (
-                <button
-                  className="btn btn-xs btn-ghost"
-                  onClick={() => handlePromoteToTerminal(selectedStation.id)}
+              <div>
+                <span
+                  className="muted"
+                  style={{ fontSize: 11, display: 'block', marginBottom: 4 }}
                 >
-                  {lang === 'en'
-                    ? 'Upgrade to Hub Terminal (-'
-                    : 'Promover para Terminal Centralizador (-'}
-                  {formatCurrencyMillions(
-                    getPromoteTerminalCostMillions(
-                      selectedStation,
+                  {lang === 'en' ? 'Station / Stop Type:' : 'Tipo de Estação / Ponto:'}
+                </span>
+                <div className="point-kind-grid-4">
+                  {(
+                    [
+                      { kind: 'bus_stop' as StationKind, pt: 'Ponto Ônibus', en: 'Bus Stop' },
+                      { kind: 'pier' as StationKind, pt: 'Atracadouro', en: 'Ferry Pier' },
+                      { kind: 'standard' as StationKind, pt: 'Estação', en: 'Station' },
+                      { kind: 'regional_station' as StationKind, pt: 'Est. Regional', en: 'Regional Stn' },
+                      { kind: 'terminal' as StationKind, pt: 'Terminal Centralizador', en: 'Hub Terminal', span2: true },
+                    ] as const
+                  ).map((opt) => {
+                    const curKind = selectedStation.kind ?? 'standard';
+                    const refMode =
                       lines.find((l) => l.stationIds.includes(selectedStation.id))
-                        ?.mode ?? effectivePreviewMode
-                    )
-                  )}
-                  )
-                </button>
-              )}
+                        ?.mode ?? effectivePreviewMode;
+                    const costLabel =
+                      opt.kind === 'terminal' && curKind !== 'terminal'
+                        ? `+${formatCurrencyMillions(getPromoteTerminalCostMillions(selectedStation, refMode))}`
+                        : formatCurrencyMillions(
+                            getStationBuildCostMillions(opt.kind, refMode)
+                          );
+                    return (
+                      <button
+                        key={opt.kind}
+                        className={`mode-btn ${'span2' in opt && opt.span2 ? 'span-2' : ''} ${curKind === opt.kind ? 'active' : ''}`}
+                        onClick={() =>
+                          handleChangeStationKind(selectedStation.id, opt.kind)
+                        }
+                      >
+                        <strong>{lang === 'en' ? opt.en : opt.pt}</strong>
+                        <span className="mode-cap">{costLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </div>
         )}

@@ -6,7 +6,9 @@ import {
   getVehicleCapacity,
   getVehicleOperatingCostMillions,
   isModeOperatingNow,
+  type BusVehicleType,
   type CityPreset,
+  type IntercitySpeedTier,
   type LineMode,
   type ModeOperatingSchedule,
   type Station,
@@ -47,6 +49,9 @@ export interface ActiveTrain {
   elevation: TrackElevation;
   isDwelling: boolean;
   isCompact: boolean;
+  wagons?: number;
+  busType?: BusVehicleType;
+  intercityTier?: IntercitySpeedTier;
   passengersOnBoard: number;
   capacity: number;
   lat: number;
@@ -795,6 +800,9 @@ export function computeSimulationSnapshot(
         elevation: chosenHop.elevation,
         isDwelling,
         isCompact: totalTrains > 12,
+        wagons: line.wagons,
+        busType: line.busType,
+        intercityTier: line.intercityTier,
         passengersOnBoard,
         capacity: trainCapacity,
         lat: pos.lat,

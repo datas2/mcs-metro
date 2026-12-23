@@ -15,7 +15,15 @@ export interface HexDensityCell {
   fillOpacity: number;
 }
 
-export const HEX_EDGE_KM = 0.5; // 500m hexagon side length
+export const HEX_EDGE_KM = 0.5; // 500m hexagon side length (urban zoom)
+export const MAX_DENSITY_RADIUS_KM = 100; // 100 km regional radius from city center
+
+export function getAdaptiveHexEdgeKm(zoom: number): number {
+  if (zoom >= 12) return 0.5;
+  if (zoom === 11) return 1.1;
+  if (zoom === 10) return 2.2;
+  return 4.2;
+}
 
 const INTERCITY_TIER_DENSITY_WEIGHT: Record<IntercitySpeedTier, number> = {
   medium: 0.18,
@@ -95,8 +103,8 @@ export function computeStationTodMultiplier(
 }
 
 /**
- * Generates a 500m-edge hexagonal grid covering the city urban core (~11 km)
- * plus surrounding areas around distant/regional stations, with dynamic density
+ * Generates a hexagonal grid covering up to 100 km from the city center
+ * (500m edge when zoomed in, scaling adaptively when zoomed out to maintain 60fps),
  * reflecting city poles, TOD growth from transit lines, and external rail spillover.
  */
 export function computeHexDensityGrid(params: {
@@ -104,34 +112,64 @@ export function computeHexDensityGrid(params: {
   stations: Station[];
   lines: TransitLine[];
   simMonthsElapsed?: number;
+  edgeKm?: number;
+  maxRadiusKm?: number;
+  bounds?: { south: number; north: number; west: number; east: number };
 }): HexDensityCell[] {
-  const { city, stations, lines, simMonthsElapsed = 0 } = params;
+  const {
+    city,
+    stations,
+    lines,
+    simMonthsElapsed = 0,
+    edgeKm = HEX_EDGE_KM,
+    maxRadiusKm = MAX_DENSITY_RADIUS_KM,
+    bounds,
+  } = params;
   const centerLat = city.center[0];
   const centerLng = city.center[1];
   const cosLat = Math.cos((centerLat * Math.PI) / 180) || 1;
   const kmPerDegLat = 111.32;
   const kmPerDegLng = 111.32 * cosLat;
 
-  const r = HEX_EDGE_KM; // 0.5 km edge = circumradius
+  const r = Math.max(0.4, edgeKm);
   const horizStepKm = Math.sqrt(3) * r;
   const vertStepKm = 1.5 * r;
 
-  const urbanRadiusKm = 10.5;
-  const distantStations = stations.filter(
-    (s) => haversineDistanceKm({ lat: centerLat, lng: centerLng }, s) > urbanRadiusKm - 1.5
-  );
+  // Without explicit bounds (e.g. initial load / unit tests), scan urban core (10.5km) at 500m
+  // or full maxRadiusKm if edgeKm is coarse (>= 2km).
+  const defaultScanKm = edgeKm >= 2 ? maxRadiusKm : 10.5;
 
-  // Bounding scan covering urban core and distant stations (clamped to avoid huge grids)
-  let maxKm = urbanRadiusKm;
-  for (const st of distantStations) {
-    const d = haversineDistanceKm({ lat: centerLat, lng: centerLng }, st);
-    if (d <= 36) {
-      maxKm = Math.max(maxKm, d + 3.0);
-    }
+  let minRow = -Math.ceil(defaultScanKm / vertStepKm);
+  let maxRow = Math.ceil(defaultScanKm / vertStepKm);
+  let minCol = -Math.ceil(defaultScanKm / horizStepKm);
+  let maxCol = Math.ceil(defaultScanKm / horizStepKm);
+
+  if (bounds) {
+    const minYKm = (bounds.south - centerLat) * kmPerDegLat - vertStepKm * 2;
+    const maxYKm = (bounds.north - centerLat) * kmPerDegLat + vertStepKm * 2;
+    const minXKm = (bounds.west - centerLng) * kmPerDegLng - horizStepKm * 2;
+    const maxXKm = (bounds.east - centerLng) * kmPerDegLng + horizStepKm * 2;
+    const maxR = Math.ceil(maxRadiusKm / vertStepKm);
+    const maxC = Math.ceil(maxRadiusKm / horizStepKm);
+    minRow = Math.max(-maxR, Math.floor(minYKm / vertStepKm));
+    maxRow = Math.min(maxR, Math.ceil(maxYKm / vertStepKm));
+    minCol = Math.max(-maxC, Math.floor(minXKm / horizStepKm));
+    maxCol = Math.min(maxC, Math.ceil(maxXKm / horizStepKm));
   }
 
-  const maxRows = Math.ceil(maxKm / vertStepKm);
-  const maxCols = Math.ceil(maxKm / horizStepKm);
+  // Cap grid density cleanly if viewport spans very wide area with small edge
+  const estCells = Math.max(1, (maxRow - minRow + 1) * (maxCol - minCol + 1));
+  const rowColStride = estCells > 1100 ? Math.ceil(Math.sqrt(estCells / 900)) : 1;
+  const effectiveEdge = r * rowColStride;
+  const effHorizStepKm = Math.sqrt(3) * effectiveEdge;
+  const effVertStepKm = 1.5 * effectiveEdge;
+  if (rowColStride > 1) {
+    const ratio = r / effectiveEdge;
+    minRow = Math.floor(minRow * ratio);
+    maxRow = Math.ceil(maxRow * ratio);
+    minCol = Math.floor(minCol * ratio);
+    maxCol = Math.ceil(maxCol * ratio);
+  }
 
   // Precompute station TOD & active line counts
   const activeLines = lines.filter((l) => l.segments.length > 0);
@@ -156,31 +194,28 @@ export function computeHexDensityGrid(params: {
 
   const cells: HexDensityCell[] = [];
 
-  for (let row = -maxRows; row <= maxRows; row++) {
-    const yKm = row * vertStepKm;
-    const xOffsetKm = (Math.abs(row) % 2) * (horizStepKm / 2);
+  for (let row = minRow; row <= maxRow; row++) {
+    const yKm = row * effVertStepKm;
+    const xOffsetKm = (Math.abs(row) % 2) * (effHorizStepKm / 2);
 
-    for (let col = -maxCols; col <= maxCols; col++) {
-      const xKm = col * horizStepKm + xOffsetKm;
+    for (let col = minCol; col <= maxCol; col++) {
+      const xKm = col * effHorizStepKm + xOffsetKm;
       const distCenterKm = Math.hypot(xKm, yKm);
+      if (distCenterKm > maxRadiusKm) continue;
 
       const cellLat = centerLat + yKm / kmPerDegLat;
       const cellLng = centerLng + xKm / kmPerDegLng;
 
-      const nearDistantStation =
-        distCenterKm > urbanRadiusKm &&
-        distantStations.some(
-          (st) => haversineDistanceKm({ lat: cellLat, lng: cellLng }, st) <= 2.6
-        );
-
-      if (distCenterKm > urbanRadiusKm && !nearDistantStation) continue;
-
-      // 1. Base urban radial falloff + pole attraction
-      const radialFactor = Math.exp(-Math.pow(distCenterKm / 6.2, 2)) * 0.55;
+      // 1. Base urban radial falloff + soft suburban/regional corridor tail out to 100km
+      const coreFalloff = Math.exp(-Math.pow(distCenterKm / 6.8, 2)) * 0.55;
+      const regionalTail =
+        distCenterKm <= 28
+          ? Math.exp(-Math.pow(distCenterKm / 24, 2)) * 0.12
+          : Math.exp(-Math.pow(distCenterKm / 75, 2)) * 0.05;
       let poleScore = 0;
       for (const pole of city.poles) {
         const dKm = haversineDistanceKm({ lat: cellLat, lng: cellLng }, pole);
-        if (dKm > 5.5) continue;
+        if (dKm > 6.5) continue;
         const w = (pole.dailyTripsGenerated / maxPoleTrips) * Math.exp(-Math.pow(dKm / 2.2, 2));
         poleScore += w * 0.55;
       }
@@ -191,31 +226,41 @@ export function computeHexDensityGrid(params: {
       for (const item of stationNodeData) {
         if (item.connectedCount === 0) continue;
         const dKm = haversineDistanceKm({ lat: cellLat, lng: cellLng }, item.station);
-        if (dKm > 2.6) continue;
-        const decay = Math.exp(-Math.pow(dKm / 1.15, 2));
+        if (dKm > Math.max(3.0, effectiveEdge * 1.6)) continue;
+        const decay = Math.exp(-Math.pow(dKm / Math.max(1.25, effectiveEdge * 0.8), 2));
         todScore += item.todBoost * decay * 0.72;
         if (item.extWeight > 0) {
-          extScore += item.extWeight * Math.exp(-Math.pow(dKm / 1.6, 2)) * 0.6;
+          extScore +=
+            item.extWeight *
+            Math.exp(-Math.pow(dKm / Math.max(1.8, effectiveEdge * 1.1), 2)) *
+            0.6;
         }
       }
 
       const rawIntensity = Math.min(
         1,
-        Math.max(0.04, radialFactor + Math.min(0.65, poleScore) + Math.min(0.55, todScore) + Math.min(0.35, extScore))
+        Math.max(
+          0.03,
+          coreFalloff +
+            regionalTail +
+            Math.min(0.65, poleScore) +
+            Math.min(0.55, todScore) +
+            Math.min(0.35, extScore)
+        )
       );
 
       const todBoostPct = Math.round(todScore * 100);
       const externalBoostPct = Math.round(extScore * 100);
       const densityPerKm2 = Math.round(
-        baselinePopDensity * (0.28 + rawIntensity * 2.4)
+        baselinePopDensity * (0.14 + rawIntensity * 2.5)
       );
 
-      // Build 6 vertices of pointy-top regular hexagon (500m edge)
+      // Build 6 vertices of pointy-top regular hexagon
       const vertices: Array<[number, number]> = [];
       for (let i = 0; i < 6; i++) {
         const angleRad = ((60 * i - 30) * Math.PI) / 180;
-        const vxKm = r * Math.cos(angleRad);
-        const vyKm = r * Math.sin(angleRad);
+        const vxKm = effectiveEdge * Math.cos(angleRad);
+        const vyKm = effectiveEdge * Math.sin(angleRad);
         vertices.push([
           cellLat + vyKm / kmPerDegLat,
           cellLng + vxKm / kmPerDegLng,
@@ -223,7 +268,7 @@ export function computeHexDensityGrid(params: {
       }
 
       cells.push({
-        id: `hex-${row}-${col}`,
+        id: `hex-${row}-${col}-${effectiveEdge}`,
         centerLat: cellLat,
         centerLng: cellLng,
         vertices,
@@ -232,7 +277,7 @@ export function computeHexDensityGrid(params: {
         todBoostPct,
         externalBoostPct,
         color: getDensityColor(rawIntensity),
-        fillOpacity: 0.18 + rawIntensity * 0.28,
+        fillOpacity: 0.16 + rawIntensity * 0.28,
       });
     }
   }

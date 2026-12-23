@@ -5,6 +5,7 @@ import {
   HEX_EDGE_KM,
   computeHexDensityGrid,
   computeStationTodMultiplier,
+  getAdaptiveHexEdgeKm,
   getDensityColor,
 } from '../../src/utils/densityGrid';
 import { haversineDistanceKm } from '../../src/utils/geo';
@@ -124,5 +125,28 @@ describe('500m Hexagonal Demographic Density & TOD Growth', () => {
       computeStationTodMultiplier('s2', [metroLine], 6) >
         computeStationTodMultiplier('s2', [metroLine], 0)
     );
+  });
+
+  it('covers up to 100km from city center with adaptive zoom hex resolution', () => {
+    const edgeZoom9 = getAdaptiveHexEdgeKm(9);
+    assert.ok(edgeZoom9 > 2);
+    assert.equal(getAdaptiveHexEdgeKm(13), 0.5);
+
+    const wideCells = computeHexDensityGrid({
+      city: CITY,
+      stations: [],
+      lines: [],
+      edgeKm: edgeZoom9,
+      maxRadiusKm: 100,
+    });
+    const maxDist = Math.max(
+      ...wideCells.map((c) =>
+        haversineDistanceKm(
+          { lat: CITY.center[0], lng: CITY.center[1] },
+          { lat: c.centerLat, lng: c.centerLng }
+        )
+      )
+    );
+    assert.ok(maxDist > 85 && maxDist <= 100.5);
   });
 });
