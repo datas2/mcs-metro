@@ -2977,6 +2977,8 @@ export default function App() {
           setPendingWaypoints((prev) => [...prev, [lat, lng]])
         }
         onSelectSegment={(lineId, segmentId) => {
+          setTool('select');
+          setLeftCollapsed(false);
           setSelectedSegment({ lineId, segmentId });
           setSelectedStationId(null);
         }}

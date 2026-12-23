@@ -144,6 +144,7 @@ export function MetroMap({
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const heatmapLayerRef = useRef<L.LayerGroup | null>(null);
   const hexCanvasRendererRef = useRef<L.Canvas | null>(null);
+  const tracksHitRendererRef = useRef<L.SVG | null>(null);
   const polesLayerRef = useRef<L.LayerGroup | null>(null);
   const hoverCircleRef = useRef<L.Circle | null>(null);
   const tracksLayerRef = useRef<L.LayerGroup | null>(null);
@@ -238,6 +239,10 @@ export function MetroMap({
     });
 
     L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+    const hitPane = map.createPane('tracksHitPane');
+    hitPane.style.zIndex = '430';
+    tracksHitRendererRef.current = L.svg({ pane: 'tracksHitPane' });
 
     heatmapLayerRef.current = L.layerGroup().addTo(map);
     hexCanvasRendererRef.current = L.canvas({ padding: 0.5 });
@@ -662,6 +667,40 @@ export function MetroMap({
           perpLat,
           perpLng,
         };
+
+        // Wide transparent SVG hit target above canvas layers so clicking any segment is effortless
+        const hitLine = L.polyline(latlngs, {
+          renderer: tracksHitRendererRef.current ?? undefined,
+          pane: 'tracksHitPane',
+          color: line.color,
+          weight: 18,
+          opacity: 0.001,
+          lineCap: 'round',
+          interactive: true,
+        }).addTo(tracksLayer);
+        segPolys.push(hitLine);
+
+        const tooltipHtml = interactiveLine?.getTooltip()?.getContent();
+        if (tooltipHtml) {
+          hitLine.bindTooltip(tooltipHtml, { sticky: true });
+        }
+
+        const handleSegClick = (e: L.LeafletMouseEvent) => {
+          const curTool = propsRef.current.tool;
+          const canSelect =
+            curTool === 'select' ||
+            (curTool === 'connect' && !propsRef.current.connectFromStationId);
+          if (canSelect && propsRef.current.onSelectSegment) {
+            L.DomEvent.stopPropagation(e);
+            propsRef.current.onSelectSegment(line.id, seg.id);
+          }
+        };
+
+        hitLine.on('click', handleSegClick);
+        if (interactiveLine) {
+          interactiveLine.on('click', handleSegClick);
+        }
+
         const fromBindings = segmentBindingsByStation.get(seg.fromStationId) ?? [];
         fromBindings.push(segBinding);
         segmentBindingsByStation.set(seg.fromStationId, fromBindings);
@@ -669,15 +708,6 @@ export function MetroMap({
         toBindings.push(segBinding);
         segmentBindingsByStation.set(seg.toStationId, toBindings);
         segmentBindingsBySegId.set(seg.id, segBinding);
-
-        if (interactiveLine) {
-          interactiveLine.on('click', (e: L.LeafletMouseEvent) => {
-            if (propsRef.current.tool === 'select' && propsRef.current.onSelectSegment) {
-              L.DomEvent.stopPropagation(e);
-              propsRef.current.onSelectSegment(line.id, seg.id);
-            }
-          });
-        }
       }
     }
 
